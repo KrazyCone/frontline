@@ -3,6 +3,7 @@
 // Each source is independent: one failing doesn't stop the others.
 import { createHash } from 'node:crypto';
 import { fetchAirspaceFeatures } from './airspace';
+import { cubaLanding, cubaStrikes, inCuba, isCubaEvent } from '../src/lib/cuba';
 import { Transient, db, gemini } from './lib';
 import { CONFLICT_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
 
@@ -148,6 +149,21 @@ async function news() {
   console.log(`news: ${done.length} headlines triaged, ${written} events saved`);
 }
 
+/** Landing and strike diagnostics for the Cuba tab. */
+function configDiag(rows: any[]) {
+  const now = Date.now();
+  const inside = rows.filter((e) => isCubaEvent(e) && inCuba(e) && now - e.ts <= 72 * 36e5);
+  console.log(`diag cuba inside: ${inside.length} events, ${new Set(inside.map((e) => e.title)).size} unique titles`);
+  const land = cubaLanding(rows as any, now);
+  console.log(`diag landing: ${land ? `${land.id} | sev ${land.severity} | ${land.title}` : 'none'}`);
+  for (const e of inside.filter((x) => /land|shore|ground|invad|beach|troop|marine|soldier/i.test(String(x.title)))) {
+    console.log(`diag landing-ish: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.title}`);
+  }
+  const strikes = cubaStrikes(rows as any, now);
+  console.log(`diag strikes: ${strikes.length}`);
+  for (const s of strikes) console.log(`diag strike: ${s.id} | sev ${s.severity} | ${s.reports} reports | latest ${new Date(s.latestTs).toISOString()} | ${s.best.title}`);
+}
+
 /** Manual debug run (`DIAG=true`): print recent stored events so a missing story can be traced. */
 async function diagnose() {
   try {
@@ -167,6 +183,7 @@ async function diagnose() {
     }
     console.log('diag cuba coords: ' + [...coords].sort((a, b) => b[1].n - a[1].n).slice(0, 12).map(([k, v]) => `${k} x${v.n} (${v.sample})`).join(' | '));
     for (const e of cuba.slice(0, 5)) console.log(`diag: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.type} | ${e.lat},${e.lon} | ${e.conflict} | ${String(e.title).slice(0, 80)}`);
+    configDiag(snap.docs.map((d) => ({ id: d.id, ...d.data() } as any)));
     const seen = (await db.doc('meta/seen').get()).data();
     console.log(`diag: seen v=${seen?.v ?? 1}, ids=${seen?.ids?.length ?? 0}, tries=${Object.keys(seen?.tries ?? {}).length}`);
   } catch (e) {
