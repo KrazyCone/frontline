@@ -58,11 +58,11 @@ function Tabs({ names, children }: { names: string[]; children: (tab: string) =>
   );
 }
 
-function EventList({ list, pick }: { list: Ev[]; pick: Props['pick'] }) {
+function EventList({ list, pick, limit = 60 }: { list: Ev[]; pick: Props['pick']; limit?: number }) {
   if (!list.length) return <p className="muted">No events in the last 3 days.</p>;
   return (
     <>
-      {list.slice(0, 60).map((e) => (
+      {list.slice(0, limit).map((e) => (
         <article key={e.id} className="row click" onClick={() => pick({ kind: 'event', e }, { lon: e.lon, lat: e.lat, zoom: 7 })}>
           <b>{e.title}</b>
           <small className="muted">{EVENT_LABEL[eventKind(e.type, e.power)]} · {e.source} · {ago(e.ts)}</small>
@@ -81,6 +81,22 @@ function TopReport({ e, pick }: { e?: Ev; pick: Props['pick'] }) {
       <b>{e.title}</b>
       {e.summary && <p>{e.summary}</p>}
     </article>
+  );
+}
+
+/** The top report for an area, with every headline available in a collapsed list. */
+function AreaReports({ list, pick }: { list: Ev[]; pick: Props['pick'] }) {
+  const all = [...list].sort((a, b) => b.ts - a.ts);
+  return (
+    <>
+      <TopReport e={bestEvent(all)} pick={pick} />
+      {all.length > 1 && (
+        <details className="all-reports">
+          <summary>All headlines ({all.length})</summary>
+          <EventList list={all} pick={pick} limit={all.length} />
+        </details>
+      )}
+    </>
   );
 }
 
@@ -243,7 +259,7 @@ function ZonePanel({ z, list, zoneStyles, canEdit, pick, close, embedded = false
           )}
           {!editing && !!description && <p>{description}</p>}
           {extra.map(([k, v]) => <div key={k} className="stat"><span>{k.replace(/[_-]/g, ' ')}</span><b>{String(v)}</b></div>)}
-          {!adminZone && <TopReport e={bestEvent(list)} pick={pick} />}
+          {!adminZone && <AreaReports list={list} pick={pick} />}
         </>
       )}
       {canEdit && (
@@ -326,8 +342,8 @@ export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, 
             list={[]} zoneStyles={zoneStyles} canEdit={canEdit} pick={pick} close={close}
           />
         )}
-        <Tabs names={c ? ['Top report', 'About'] : ['Top report']}>
-          {(t) => t === 'Top report' ? <TopReport e={bestEvent(list)} pick={pick} /> : <WikiCard q={c!.wiki} />}
+        <Tabs names={c ? ['Reports', 'About'] : ['Reports']}>
+          {(t) => t === 'Reports' ? <AreaReports list={list} pick={pick} /> : <WikiCard q={c!.wiki} />}
         </Tabs>
       </>
     );

@@ -214,9 +214,10 @@ test('reports on the same dot keep one best report', () => {
   const key = (e: Ev) => e.conflict;
   const oldMajor = ev(1, 23.1136, -82.3666, now - 60 * 36e5, { severity: 3, conflict: 'US-Cuba conflict' });
   const newMajor = ev(2, 23.11, -82.37, now - 2 * 36e5, { severity: 3, conflict: 'US-Cuba conflict' });
-  const freshMinor = ev(3, 23.12, -82.36, now, { severity: 1, conflict: 'US-Cuba conflict' });
+  const freshMinor = ev(3, 23.114, -82.367, now, { severity: 1, conflict: 'US-Cuba conflict' });
   const otherConflict = ev(4, 23.11, -82.37, now, { severity: 3, conflict: 'Russia-Ukraine war' });
   const farAway = ev(5, 23.6, -82.4, now, { severity: 3, conflict: 'US-Cuba conflict' });
-  const kept = bestPerDot([oldMajor, newMajor, freshMinor, otherConflict, farAway], key, now);
-  assert.deepEqual(kept.map((e) => e.id).sort(), ['e2', 'e4', 'e5']);
+  const port = ev(6, 23.1383, -82.3556, now, { severity: 2, conflict: 'US-Cuba conflict' });
+  const kept = bestPerDot([oldMajor, newMajor, freshMinor, otherConflict, farAway, port], key, now);
+  assert.deepEqual(kept.map((e) => e.id).sort(), ['e2', 'e4', 'e5', 'e6']);
 });

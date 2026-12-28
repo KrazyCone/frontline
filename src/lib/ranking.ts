@@ -29,9 +29,9 @@ export function bestEvent<T extends Ranked>(events: T[], now = Date.now()): T | 
 }
 
 /**
- * One report per map dot. Reports from the same conflict within about 10 km share a dot,
- * and the best combined important/fresh report represents that dot. This stops a pile of
- * headlines about one place from making tapping a lottery.
+ * One report per map dot. Only reports from the same conflict at the same spot (within about 1 km)
+ * share a dot; the best combined important/fresh report represents that dot. Nearby but distinct
+ * places keep their own dots, so a city and its port stay separate.
  */
 export function bestPerDot<T extends Ranked & Pick<Ev, 'lat' | 'lon'>>(
   events: T[],
@@ -40,7 +40,7 @@ export function bestPerDot<T extends Ranked & Pick<Ev, 'lat' | 'lon'>>(
 ): T[] {
   const keep = new Map<string, T>();
   for (const e of events) {
-    const key = `${conflictKey(e)}|${Math.round(e.lat * 10)}|${Math.round(e.lon * 10)}`;
+    const key = `${conflictKey(e)}|${Math.round(e.lat * 100)}|${Math.round(e.lon * 100)}`;
     const prev = keep.get(key);
     if (!prev || better(e, prev, now)) keep.set(key, e);
   }

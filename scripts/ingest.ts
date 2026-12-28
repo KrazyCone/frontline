@@ -157,7 +157,15 @@ async function diagnose() {
     const rows = snap.docs.map((d) => d.data() as any);
     const cuba = rows.filter((e) => /cuba|havana/i.test(`${e.country} ${e.conflict}`));
     console.log(`diag: ${rows.length} events in last 72h; ${cuba.length} Cuba; ${cuba.filter((e) => Date.now() - e.ts < 864e5).length} Cuba in 24h`);
-    for (const e of cuba.slice(0, 8)) console.log(`diag: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.type} | ${e.lat},${e.lon} | ${e.conflict} | ${String(e.title).slice(0, 80)}`);
+    const coords = new Map<string, { n: number; sample: string }>();
+    for (const e of cuba) {
+      const k = `${Number(e.lat).toFixed(3)},${Number(e.lon).toFixed(3)}`;
+      const cur = coords.get(k) ?? { n: 0, sample: String(e.title).slice(0, 40) };
+      cur.n++;
+      coords.set(k, cur);
+    }
+    console.log('diag cuba coords: ' + [...coords].sort((a, b) => b[1].n - a[1].n).slice(0, 12).map(([k, v]) => `${k} x${v.n} (${v.sample})`).join(' | '));
+    for (const e of cuba.slice(0, 5)) console.log(`diag: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.type} | ${e.lat},${e.lon} | ${e.conflict} | ${String(e.title).slice(0, 80)}`);
     const seen = (await db.doc('meta/seen').get()).data();
     console.log(`diag: seen v=${seen?.v ?? 1}, ids=${seen?.ids?.length ?? 0}, tries=${Object.keys(seen?.tries ?? {}).length}`);
   } catch (e) {
