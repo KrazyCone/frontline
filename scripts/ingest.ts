@@ -191,39 +191,19 @@ async function updateStrikes(fresh: Ev[]) {
 function configDiag(rows: any[]) {
   const now = Date.now();
   const inside = rows.filter((e) => isCubaEvent(e) && inCuba(e) && now - e.ts <= 72 * 36e5);
-  console.log(`diag cuba inside: ${inside.length} events, ${new Set(inside.map((e) => e.title)).size} unique titles`);
   const land = cubaLanding(rows as any, now);
-  console.log(`diag landing: ${land ? `${land.id} | sev ${land.severity} | ${land.title}` : 'none'}`);
-  for (const e of inside.filter((x) => /land|shore|ground|invad|beach|troop|marine|soldier/i.test(String(x.title)))) {
-    console.log(`diag landing-ish: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.title}`);
-  }
+  console.log(`diag: ${inside.length} Cuba events in 72h; landing: ${land ? `${land.id} | sev ${land.severity} | ${land.title}` : 'none'}`);
   const strikes = cubaStrikes(rows as any, now);
   console.log(`diag strikes: ${strikes.length}`);
-  for (const s of strikes) console.log(`diag strike: ${s.id} | sev ${s.severity} | ${s.reports} reports | first ${new Date(s.firstTs).toISOString()} | expires ${new Date(s.expiresAt).toISOString()} | best type ${s.best.type} | ${s.best.title}`);
+  for (const s of strikes) console.log(`diag strike: sev ${s.severity} | ${s.reports} reports | first ${new Date(s.firstTs).toISOString()} | expires ${new Date(s.expiresAt).toISOString()} | ${s.best.title}`);
 }
 
-/** Manual debug run (`DIAG=true`): print recent stored events so a missing story can be traced. */
+/** Manual debug run (`DIAG=true`): compact landing and strike check against stored events. */
 async function diagnose() {
   try {
-    const zs = await db.collection('zoneStyles').get();
-    console.log(`diag: zoneStyles=${zs.size}`);
-    for (const d of zs.docs) console.log(`diag zoneStyle: ${d.id} | ${JSON.stringify(d.data())}`);
-    const snap = await db.collection('events').where('ts', '>', Date.now() - 3 * 864e5).orderBy('ts', 'desc').limit(300).get();
-    const rows = snap.docs.map((d) => d.data() as any);
-    const cuba = rows.filter((e) => /cuba|havana/i.test(`${e.country} ${e.conflict}`));
-    console.log(`diag: ${rows.length} events in last 72h; ${cuba.length} Cuba; ${cuba.filter((e) => Date.now() - e.ts < 864e5).length} Cuba in 24h`);
-    const coords = new Map<string, { n: number; sample: string }>();
-    for (const e of cuba) {
-      const k = `${Number(e.lat).toFixed(3)},${Number(e.lon).toFixed(3)}`;
-      const cur = coords.get(k) ?? { n: 0, sample: String(e.title).slice(0, 40) };
-      cur.n++;
-      coords.set(k, cur);
-    }
-    console.log('diag cuba coords: ' + [...coords].sort((a, b) => b[1].n - a[1].n).slice(0, 12).map(([k, v]) => `${k} x${v.n} (${v.sample})`).join(' | '));
-    for (const e of cuba.slice(0, 5)) console.log(`diag: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.type} | ${e.lat},${e.lon} | ${e.conflict} | ${String(e.title).slice(0, 80)}`);
-    configDiag(snap.docs.map((d) => ({ id: d.id, ...d.data() } as any)));
-    const seen = (await db.doc('meta/seen').get()).data();
-    console.log(`diag: seen v=${seen?.v ?? 1}, ids=${seen?.ids?.length ?? 0}, tries=${Object.keys(seen?.tries ?? {}).length}`);
+    const snap = await db.collection('events').where('ts', '>', Date.now() - 3 * 864e5).orderBy('ts', 'desc').limit(400).get();
+    const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+    configDiag(rows);
   } catch (e) {
     console.error('diag failed:', e);
   }
