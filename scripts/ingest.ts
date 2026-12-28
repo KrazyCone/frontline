@@ -205,6 +205,13 @@ async function diagnose() {
     const snap = await db.collection('events').where('ts', '>', Date.now() - 3 * 864e5).orderBy('ts', 'desc').limit(400).get();
     const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     configDiag(rows);
+    const inv = (await db.doc('invasion/latest').get()).data() as any;
+    if (!inv) console.log('diag invasion: none');
+    else {
+      console.log(`diag invasion: ts ${new Date(inv.ts).toISOString()} | 12h ${inv.h12?.p}% ${inv.h12?.why} | 24h ${inv.h24?.p}% ${inv.h24?.why} | 3d ${inv.h72?.p}% ${inv.h72?.why} | web ${inv.web} | sources ${inv.sources?.length ?? 0}`);
+      for (const s of inv.signals ?? []) console.log(`diag invasion signal: ${s}`);
+      for (const s of (inv.sources ?? []).slice(0, 3)) console.log(`diag invasion source: ${s.title} | ${String(s.url).slice(0, 90)}`);
+    }
   } catch (e) {
     console.error('diag failed:', e);
   }
