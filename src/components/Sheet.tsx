@@ -5,6 +5,7 @@ import { CONFLICTS, colorFor, conflictFor, conflictStats, levelOf } from '../lib
 import { sameCountry } from '../lib/countries';
 import { EVENT_LABEL, VESSEL_LABEL, eventKind, vesselKindOf } from '../lib/kinds';
 import { FUEL, accessColor, type Power } from '../lib/power';
+import { bestEvent } from '../lib/ranking';
 import { ago, agoText } from '../lib/time';
 import { wikiLookup, type Wiki } from '../lib/wiki';
 import { isZoneColor } from '../lib/zones';
@@ -68,6 +69,18 @@ function EventList({ list, pick }: { list: Ev[]; pick: Props['pick'] }) {
         </article>
       ))}
     </>
+  );
+}
+
+/** One report only: the most important and up-to-date headline for a place or zone. */
+function TopReport({ e, pick }: { e?: Ev; pick: Props['pick'] }) {
+  if (!e) return <p className="muted">No reports in the last 3 days.</p>;
+  return (
+    <article className="row click top-report" onClick={() => pick({ kind: 'event', e }, { lon: e.lon, lat: e.lat, zoom: 7 })}>
+      <small className="muted">{EVENT_LABEL[eventKind(e.type, e.power)]} · {e.source} · {ago(e.ts)}</small>
+      <b>{e.title}</b>
+      {e.summary && <p>{e.summary}</p>}
+    </article>
   );
 }
 
@@ -274,7 +287,7 @@ function ZonePanel({ z, list, zoneStyles, canEdit, pick, close, embedded = false
           )}
         </div>
       )}
-      {!embedded && list.length > 0 && <EventList list={list} pick={pick} />}
+      {!embedded && !adminZone && <TopReport e={bestEvent(list)} pick={pick} />}
     </>
   );
 }
@@ -313,8 +326,8 @@ export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, 
             list={[]} zoneStyles={zoneStyles} canEdit={canEdit} pick={pick} close={close}
           />
         )}
-        <Tabs names={c ? ['Events', 'About'] : ['Events']}>
-          {(t) => t === 'Events' ? <EventList list={list} pick={pick} /> : <WikiCard q={c!.wiki} />}
+        <Tabs names={c ? ['Top report', 'About'] : ['Top report']}>
+          {(t) => t === 'Top report' ? <TopReport e={bestEvent(list)} pick={pick} /> : <WikiCard q={c!.wiki} />}
         </Tabs>
       </>
     );

@@ -11,6 +11,7 @@ import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib
 import { FUEL, accessColor, loadPower, type Power } from '../lib/power';
 import { usePrefs } from '../lib/prefs';
 import { agoText } from '../lib/time';
+import { bestEvent, bestPerDot } from '../lib/ranking';
 import { tensionColor, tensionLevel, tensionSeries } from '../lib/tension';
 import type { Ev } from '../types';
 import { activityZones, adminZones, isZoneColor } from '../lib/zones';
@@ -208,10 +209,12 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
     const evs = L.events.filter((e) => now - e.ts < L.win * 36e5);
     const set = (id: string, data: unknown) => (m.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(data as never);
     const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
-    const evFeatures = evs.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }));
+    // One marker per dot: the most important and up-to-date report for that place.
+    const dots = bestPerDot(evs, (e) => conflictFor(e)?.id ?? e.conflict, now);
+    const evFeatures = dots.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }));
     set('events', fc(evFeatures));
     set('evraw', fc(evFeatures)); // unclustered copy for the heatmap
-    set('pulse', fc(evs.filter((e) => e.severity === 3 && now - e.ts < 6 * 36e5).map((e) => pt(e.lon, e.lat, {}))));
+    set('pulse', fc(dots.filter((e) => e.severity === 3 && now - e.ts < 6 * 36e5).map((e) => pt(e.lon, e.lat, {}))));
     set('planes', fc(L.planes.map((p) => pt(p.lon, p.lat, { id: p.hex, kind: planeKind(p), trk: p.trk ?? 0, rank: planeRank(p), label: p.flight?.trim() || p.t || p.hex, ty: shortType(p) }))));
     set('vessels', fc(L.vessels.map((v) => pt(v.lon, v.lat, { id: v.mmsi, kind: vesselKindOf(v), hdg: v.hdg ?? 0 }))));
     const styles = new Map(L.zoneStyles.map((s) => [s.key, s]));
@@ -305,12 +308,12 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
         const p = hit.properties as Record<string, string | number>;
         const id = String(p.id);
         if (hit.layer.id === 'events') {
-          // Many reports sit on the same city point. Open the newest one (then the most severe), not a random old one.
+          // If two dots of different conflicts overlap, open the best combined important/fresh report.
           const eventsHere = qa(['events'])
             .map((f) => L.events.find((v) => v.id === String((f.properties as Record<string, unknown>).id)))
-            .filter((v): v is Ev => !!v)
-            .sort((a, b) => b.ts - a.ts || b.severity - a.severity);
-          if (eventsHere[0]) return pick({ kind: 'event', e: eventsHere[0] });
+            .filter((v): v is Ev => !!v);
+          const best = bestEvent(eventsHere);
+          if (best) return pick({ kind: 'event', e: best });
         }
         if (hit.layer.id === 'planes') { const x = L.planes.find((v) => v.hex === id); if (x) return pick({ kind: 'plane', p: x }); }
         if (hit.layer.id === 'vessels') { const x = L.vessels.find((v) => String(v.mmsi) === id); if (x) return pick({ kind: 'vessel', v: x }); }

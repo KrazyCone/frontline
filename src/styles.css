@@ -43,6 +43,7 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
 .badge { float: right; font-size: 11px; padding: 1px 8px; border-radius: 99px; background: var(--line); }
 .badge.high { background: var(--accent); color: #fff; } .badge.mid, .badge.active { background: var(--warn); color: #000; }
 .row { padding: 10px 0; border-bottom: 1px solid var(--line); } .row p { margin: 4px 0 0; }
+.top-report b { display: block; margin: 2px 0 4px; }
 .quote { display: flex; justify-content: space-between; gap: 12px; align-items: center; } .quote span:first-child { flex: 1; }
 .up { color: var(--up); } .down { color: var(--accent); }
 .cloud { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: baseline; }

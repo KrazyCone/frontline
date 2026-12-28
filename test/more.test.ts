@@ -5,6 +5,7 @@ import { POWER_RE, isEnglish, parseBsky, vesselKind } from '../scripts/util';
 import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../src/lib/conflicts';
 import { normCountry } from '../src/lib/countries';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../src/lib/kinds';
+import { bestEvent, bestPerDot } from '../src/lib/ranking';
 import { tensionIndex, tensionLevel, tensionSeries } from '../src/lib/tension';
 import { activityZones, adminZones, clusters, hull, smooth } from '../src/lib/zones';
 import type { Ev } from '../src/types';
@@ -196,4 +197,26 @@ test('aircraft type is shortened for the map label', () => {
   assert.equal(shortType({ desc: 'Sikorsky UH-60 Black Hawk', t: 'H60' }), 'UH-60');
   assert.equal(shortType({ desc: 'BOEING 737-800', t: 'B738' }), 'B738');
   assert.equal(shortType({}), '');
+});
+
+test('the best report mixes importance and freshness', () => {
+  const now = Date.parse('2026-12-28T18:00:00Z');
+  const make = (id: string, severity: 1 | 2 | 3, ageH: number) => ev(0, 0, 0, now - ageH * 36e5, { id, severity });
+  const oldMajor = make('old3', 3, 60), freshNotable = make('fresh2', 2, 1), recentMajor = make('recent3', 3, 6), freshMinor = make('fresh1', 1, 0);
+  assert.equal(bestEvent([make('oldest', 3, 70), make('newer', 3, 2)], now)?.id, 'newer');
+  assert.equal(bestEvent([oldMajor, freshNotable], now)?.id, 'fresh2');
+  assert.equal(bestEvent([recentMajor, freshNotable], now)?.id, 'recent3');
+  assert.equal(bestEvent([recentMajor, freshMinor], now)?.id, 'recent3');
+});
+
+test('reports on the same dot keep one best report', () => {
+  const now = Date.parse('2026-12-28T18:00:00Z');
+  const key = (e: Ev) => e.conflict;
+  const oldMajor = ev(1, 23.1136, -82.3666, now - 60 * 36e5, { severity: 3, conflict: 'US-Cuba conflict' });
+  const newMajor = ev(2, 23.11, -82.37, now - 2 * 36e5, { severity: 3, conflict: 'US-Cuba conflict' });
+  const freshMinor = ev(3, 23.12, -82.36, now, { severity: 1, conflict: 'US-Cuba conflict' });
+  const otherConflict = ev(4, 23.11, -82.37, now, { severity: 3, conflict: 'Russia-Ukraine war' });
+  const farAway = ev(5, 23.6, -82.4, now, { severity: 3, conflict: 'US-Cuba conflict' });
+  const kept = bestPerDot([oldMajor, newMajor, freshMinor, otherConflict, farAway], key, now);
+  assert.deepEqual(kept.map((e) => e.id).sort(), ['e2', 'e4', 'e5']);
 });

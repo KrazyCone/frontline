@@ -150,14 +150,14 @@ async function news() {
 /** Manual debug run (`DIAG=true`): print recent stored events so a missing story can be traced. */
 async function diagnose() {
   try {
+    const zs = await db.collection('zoneStyles').get();
+    console.log(`diag: zoneStyles=${zs.size}`);
+    for (const d of zs.docs) console.log(`diag zoneStyle: ${d.id} | ${JSON.stringify(d.data())}`);
     const snap = await db.collection('events').where('ts', '>', Date.now() - 3 * 864e5).orderBy('ts', 'desc').limit(300).get();
     const rows = snap.docs.map((d) => d.data() as any);
     const cuba = rows.filter((e) => /cuba|havana/i.test(`${e.country} ${e.conflict}`));
     console.log(`diag: ${rows.length} events in last 72h; ${cuba.length} Cuba; ${cuba.filter((e) => Date.now() - e.ts < 864e5).length} Cuba in 24h`);
-    for (const e of cuba.slice(0, 40)) console.log(`diag: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.type} | ${e.lat},${e.lon} | ${e.conflict} | ${String(e.title).slice(0, 80)}`);
-    const zs = await db.collection('zoneStyles').get();
-    console.log(`diag: zoneStyles=${zs.size}`);
-    for (const d of zs.docs) console.log(`diag zoneStyle: ${d.id} | ${JSON.stringify(d.data())}`);
+    for (const e of cuba.slice(0, 8)) console.log(`diag: ${new Date(e.ts).toISOString()} | sev ${e.severity} | ${e.type} | ${e.lat},${e.lon} | ${e.conflict} | ${String(e.title).slice(0, 80)}`);
     const seen = (await db.doc('meta/seen').get()).data();
     console.log(`diag: seen v=${seen?.v ?? 1}, ids=${seen?.ids?.length ?? 0}, tries=${Object.keys(seen?.tries ?? {}).length}`);
   } catch (e) {
