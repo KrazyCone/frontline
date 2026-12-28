@@ -1,6 +1,9 @@
 name: ingest
+# News events. GitHub's built-in schedule runs hours late (it batches jobs into sweeps), so the free
+# Cloudflare Worker in scheduler/ starts this workflow every 5 minutes with workflow_dispatch.
+# The cron below is only a fallback if the Worker stops.
 on:
-  schedule: [{ cron: '*/10 * * * *' }]
+  schedule: [{ cron: '17 */6 * * *' }]
   workflow_dispatch:
 concurrency: ingest
 jobs:
@@ -12,19 +15,10 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      - run: npm run ingest
+      - run: npm run ingest:news
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
           ACLED_PASSWORD: ${{ secrets.ACLED_PASSWORD }}
-          AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}
-      # Writes this hour's summary if it is missing, even when a news source above failed.
-      - run: npm run summarize
-        if: always()
-        env:
-          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-          ONLY_IF_MISSING: '1'

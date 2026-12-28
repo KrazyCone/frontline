@@ -222,7 +222,7 @@ export default function MapTab({ active }: { active: boolean }) {
     if (L.power) {
       set('plants', fc(L.power.plants.map((p) => pt(p.x, p.y, { n: p.n, m: p.m, f: p.f, c: p.c }))));
       const pairs = Object.entries(L.power.stats).flatMap(([iso, s]) => (s.access === undefined ? [] : [iso, accessColor(s.access)]));
-      if (m.getLayer('power-fill')) m.setPaintProperty('power-fill', 'fill-color', pairs.length ? ['match', ['get', 'ISO_A3_EH'], ...pairs, 'rgba(0,0,0,0)'] : 'rgba(0,0,0,0)');
+      if (m.getLayer('power-fill')) m.setPaintProperty('power-fill', 'fill-color', (pairs.length ? ['match', ['get', 'ISO_A3_EH'], ...pairs, 'rgba(0,0,0,0)'] : 'rgba(0,0,0,0)') as never);
     }
     // A fresh data set means fresh cluster ids, so rebuild the cluster badges once the source has reloaded.
     for (const mk of clusterMarkers.current.values()) mk.remove();

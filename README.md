@@ -2,13 +2,13 @@
 
 **A free, live map of the world's armed conflicts, with a daily briefing at 5 PM your time.**
 
-Frontline pulls in news from trusted outlets, uses AI to work out *where* each story happened and what kind of event it was, and puts it on a world map next to military aircraft, ships and market moves. It runs entirely on free services (Firebase's free plan and GitHub Actions), so it costs nothing to run.
+Frontline pulls in news from trusted outlets, uses AI to work out *where* each story happened and what kind of event it was, and puts it on a world map next to military aircraft, ships and market moves. It runs entirely on free services (Firebase's free plan, GitHub Actions on a public repo, and a free Cloudflare Worker that starts the jobs on time), so it costs nothing to run.
 
 > **Live app:** https://frontline-world.web.app (sign in with Google)
 
 ## What you can do
 
-- **Live conflict map.** Events from the last few days, a heatmap, shaded activity zones, and a tap-through panel for each event with a link to the original story.
+- **Live conflict map.** Events from the last few days, refreshed about every 5 minutes, a heatmap, shaded activity zones, and a tap-through panel for each event with a link to the original story.
 - **Tap a country** to see everything reported there. Tap an aircraft or a warship to see its photo and a short Wikipedia description.
 - **Military aircraft and vessels** shown live where public tracking data exists.
 - **Daily briefing.** A neutral summary of the day's developments, ready at **5 PM in your own time zone**, with the last 7 days to browse.
@@ -23,16 +23,18 @@ Frontline pulls in news from trusted outlets, uses AI to work out *where* each s
 ## How it works
 
 ```
-GitHub Actions (every 10 min, and hourly)              Your browser (React + MapLibre)
-  news RSS + GDELT + trusted accounts on Bluesky  --->   live Firestore listeners
-        -> Gemini: is it a conflict event? where?          the map, feeds, daily summary
-  ACLED events, AISStream ships, adsb.lol aircraft    ->  Wikipedia for plane / ship / country cards
-  Yahoo market quotes
-        -> Firestore database (free plan)  <---------  Google sign-in (Firebase Auth)
-  hourly Gemini summary + trending words
+GitHub Actions, started on time by a free Cloudflare Worker
+  every 5 min: news RSS + GDELT + Bluesky, ACLED every 6h
+        -> Gemini: is it a conflict event? where?
+  every 15 min: AISStream ships, adsb.lol aircraft, Yahoo market quotes
+  hourly: Gemini summary + trending words
+        -> Firestore database (free plan)  --------->  Your browser (React + MapLibre)
+                                                       live listeners, map, feeds, daily summary
+                                                       Wikipedia for plane / ship / country cards
+                                                       Google sign-in (Firebase Auth)
 ```
 
-There is no server to run. Scheduled GitHub jobs collect and classify the data and write it to Firestore, and the web app just reads it.
+There is no server to run. GitHub jobs, started on time by the free Cloudflare Worker, collect and classify the data and write it to Firestore, and the web app just reads it.
 
 ## Where the data comes from
 
@@ -55,7 +57,7 @@ There is no server to run. Scheduled GitHub jobs collect and classify the data a
 Frontline is an informational tool, not a source of record, and **not for safety-critical decisions**.
 
 - **Locations and event types are worked out by AI** from headlines and can be wrong. Always open the source link for anything that matters.
-- **"Real time" means roughly every 10 minutes.** Scheduled jobs on GitHub can also run late.
+- **"Real time" means roughly every 5 to 15 minutes.** News is checked about every 5 minutes; ships, aircraft and markets every 15 minutes. GitHub's own timer can run hours late, so a free Cloudflare Worker starts the jobs on time. If that Worker stops, the backup schedule on GitHub can be hours late.
 - **Aircraft and ships are partial.** Aircraft come from volunteer receivers and only those flagged military appear. Warships often switch their tracking off, so many never show up.
 - **Activity zones** are shaded areas where recent reports cluster. They show where news is happening, **not who controls the ground.**
 - **ACLED data lags** by about a week, and market quotes are delayed and may occasionally break.
@@ -88,9 +90,22 @@ You need a free Google account, a free GitHub account, and about 20 minutes. Nod
 
 Google retires Gemini model names from time to time. If the jobs report a "model not found" error, add a repository **variable** (not a secret) named `GEMINI_MODEL` set to a current Flash-Lite model from Google AI Studio.
 
-**3. Push to GitHub and seed the data.** Use a public repo (Actions minutes are unlimited). Commit `package-lock.json`, because the jobs use `npm ci`. Then open the Actions tab and run **ingest** and **summarize** once by hand.
+**3. Push to GitHub and seed the data.** Use a public repo (Actions minutes are unlimited). Commit `package-lock.json`, because the jobs use `npm ci`. Then open the Actions tab and run **ingest**, **tracking** and **summarize** once by hand.
 
-**4. Build and deploy**
+**4. Start the 5-minute timer (free).** GitHub's own schedule can run hours late, so a small Cloudflare Worker starts the jobs on time. The Workers free plan needs no card and allows 100,000 requests a day; this uses about 400.
+
+1. Make a fine-grained GitHub token: GitHub Settings, Developer settings, Personal access tokens, Fine-grained tokens. Give it access to only this repository and the **Actions: Read and write** permission.
+2. Deploy the Worker from `scheduler/` (edit `GITHUB_REPO` there first if this is your own fork):
+   ```bash
+   cd scheduler
+   npx wrangler login
+   npx wrangler deploy
+   npx wrangler secret put GITHUB_TOKEN   # paste the token when asked
+   ```
+   Or use the Cloudflare dashboard: Workers and Pages, Create, Create Worker, paste `scheduler/src/index.js`, deploy, add a secret named `GITHUB_TOKEN`, add the variable `GITHUB_REPO`, and add a Cron Trigger `*/5 * * * *`.
+3. The Worker starts **ingest** every 5 minutes, **tracking** every 15 minutes and **summarize** at the top of every hour. If the token expires, renew it; GitHub's slow backup schedules still run until then.
+
+**5. Build and deploy**
 
 ```bash
 npm install
@@ -106,17 +121,21 @@ If you use a custom domain, add it under Authentication, Settings, Authorized do
 
 ### Keeping it healthy
 
-- GitHub pauses scheduled workflows after 60 days without repository activity. Push any commit to wake them.
+- A public repo gets free standard GitHub Actions minutes, so 5-minute news runs do not use paid minutes.
+- Firestore's free plan allows 50,000 reads, 20,000 writes and 20,000 deletes a day, plus 10 GiB of outbound traffic a month. The defaults stay inside this: news runs every 5 minutes with at most one Gemini batch, tracking writes three small documents every 15 minutes, and each hourly summary reads up to 250 events. Do not run tracking more often than every 15 minutes or raise the event limits without checking usage in the Firebase console.
+- Gemini's free tier allows about 500 requests a day for Flash-Lite. One news batch per 5-minute run, the hourly summary and occasional aircraft type names stay under that.
 - Events older than 14 days are deleted automatically, and the app reads only the last 3 days, which keeps it inside Firestore's free quota.
-- If Gemini is briefly overloaded, the jobs retry and then simply try again on the next run.
+- GitHub pauses scheduled workflows after 60 days without repository activity. The Worker starts runs with `workflow_dispatch`, so it does not depend on those schedules, but they are kept as a backup.
+- If Gemini is briefly overloaded, the jobs retry and then try again on the next run.
 
 ## Project layout
 
 ```
 src/            React app: map, home feed, daily summary, markets, settings
-scripts/        the scheduled jobs (ingest.ts every 10 min, summarize.ts hourly)
+scripts/        the jobs (news every 5 min, tracking every 15 min, summary hourly, power monthly)
+scheduler/      free Cloudflare Worker that starts the jobs on time
 test/           unit tests for parsing, zones and time logic (npm test)
-.github/        GitHub Actions schedules
+.github/        GitHub Actions workflows and slow backup schedules
 firestore.rules who may read and write data
 ```
 

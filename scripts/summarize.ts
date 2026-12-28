@@ -9,7 +9,8 @@ if (process.env.ONLY_IF_MISSING && (await slot(now).get()).exists) {
   console.log('this hour already has a summary');
   process.exit(0);
 }
-const snap = await db.collection('events').where('ts', '>', now - 864e5).orderBy('ts', 'desc').limit(400).get();
+// 250 events is enough to pick the top 120 by severity and saves Firestore reads (free tier: 50k/day).
+const snap = await db.collection('events').where('ts', '>', now - 864e5).orderBy('ts', 'desc').limit(250).get();
 const events = snap.docs.map((d) => d.data());
 
 await db.doc('markets/keywords').set({ ts: now, items: keywords(events.map((e) => e.title)) });

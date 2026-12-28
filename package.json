@@ -8,6 +8,8 @@
     "build": "vite build",
     "preview": "vite preview",
     "ingest": "tsx scripts/ingest.ts",
+    "ingest:news": "tsx scripts/ingest.ts news",
+    "ingest:tracking": "tsx scripts/ingest.ts tracking",
     "summarize": "tsx scripts/summarize.ts",
     "typecheck": "tsc --noEmit"
   },

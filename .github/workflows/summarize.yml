@@ -1,4 +1,7 @@
 name: summarize
+# Hourly briefing and trending words. The Cloudflare Worker in scheduler/ starts this at the top of
+# every hour; the cron below is a fallback if the Worker stops. ONLY_IF_MISSING makes overlapping
+# triggers cheap (one Firestore read and exit when the hour's summary already exists).
 on:
   schedule: [{ cron: '37 * * * *' }]
   workflow_dispatch:
@@ -17,3 +20,4 @@ jobs:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          ONLY_IF_MISSING: '1'

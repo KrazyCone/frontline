@@ -1,0 +1,23 @@
+name: tracking
+# Live ships, aircraft and markets. Started every 15 minutes by the Cloudflare Worker in scheduler/.
+# Keeping this slower than news saves Firestore writes, reads and outbound traffic (free plan limits).
+# The cron below is only a fallback if the Worker stops.
+on:
+  schedule: [{ cron: '23 */6 * * *' }]
+  workflow_dispatch:
+concurrency: tracking
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run ingest:tracking
+        env:
+          FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          AISSTREAM_KEY: ${{ secrets.AISSTREAM_KEY }}

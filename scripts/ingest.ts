@@ -1,4 +1,6 @@
-// Runs every ~10 min from GitHub Actions. Each source is independent: one failing doesn't stop the others.
+// Runs from GitHub Actions, started on time by the Cloudflare Worker in scheduler/.
+// `news` = RSS/GDELT/Bluesky + ACLED; `tracking` = ships/planes/markets; no argument = all.
+// Each source is independent: one failing doesn't stop the others.
 import { createHash } from 'node:crypto';
 import { Transient, db, gemini } from './lib';
 import { CONFLICT_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
@@ -68,7 +70,9 @@ async function news() {
     const id = createHash('sha1').update(it.url).digest('hex').slice(0, 20);
     if (!seen.has(id)) fresh.set(id, it);
   }
-  const todo = [...fresh].sort((a, b) => b[1].ts - a[1].ts).slice(0, 90); // newest first, so a big backlog never starves fresh posts
+  // One Gemini batch per run. At one run every 5 minutes that is at most 288 calls/day, leaving room in
+  // Gemini's free tier (~500 requests/day) for the hourly summary and aircraft type names.
+  const todo = [...fresh].sort((a, b) => b[1].ts - a[1].ts).slice(0, 30);
   const done: string[] = [];
   try {
     for (let i = 0; i < todo.length; i += 30) {
@@ -107,8 +111,15 @@ async function acled() {
   const { ACLED_EMAIL, ACLED_PASSWORD } = process.env;
   if (!ACLED_EMAIL || !ACLED_PASSWORD) return;
   const now = new Date();
-  // shortcut: ACLED only updates weekly, so pull in the first 30 min of every 6th hour. Keeps Firestore inside the free quota. FORCE=1 overrides.
-  if (!process.env.FORCE && (now.getUTCHours() % 6 || now.getUTCMinutes() >= 30)) return;
+  const ts = now.getTime();
+
+  // One small doc remembers which ACLED ids we already stored and when we last checked, so a 3-day
+  // window costs 1 read instead of 1500 and a 5-minute schedule does not hammer ACLED's API.
+  const seenRef = db.doc('meta/acled');
+  const metaDoc = (await seenRef.get()).data();
+  const seen = new Set<string>(metaDoc?.ids ?? []);
+  // ACLED only updates weekly, so check every 6 hours. FORCE=1 overrides for manual runs.
+  if (!process.env.FORCE && ts - Number(metaDoc?.ts ?? 0) < 6 * 36e5) return;
 
   const tok: any = await (
     await fetch('https://acleddata.com/oauth/token', {
@@ -127,9 +138,6 @@ async function acled() {
   if (!r.ok) throw new Error(`ACLED read -> ${r.status}`);
   const rows: any[] = ((await r.json()) as any).data ?? [];
 
-  // One small doc remembers which ACLED ids we already stored, so a 3-day window costs 1 read instead of 1500.
-  const seenRef = db.doc('meta/acled');
-  const seen = new Set<string>((await seenRef.get()).data()?.ids ?? []);
   const fresh = rows.filter((x) => !seen.has(String(x.event_id_cnty)) && Number.isFinite(Number(x.latitude)) && Number.isFinite(Number(x.longitude)));
   for (let i = 0; i < fresh.length; i += 450) {
     const w = db.batch(); // a Firestore batch holds at most 500 writes
@@ -151,7 +159,8 @@ async function acled() {
     }
     await w.commit();
   }
-  if (fresh.length) await seenRef.set({ ids: [...seen, ...fresh.map((x) => String(x.event_id_cnty))].slice(-6000) });
+  // Record the check even when there are no new rows, so the next run waits another 6 hours.
+  await seenRef.set({ ts, ids: [...seen, ...fresh.map((x) => String(x.event_id_cnty))].slice(-6000) });
   console.log(`acled: ${fresh.length} new events`);
 }
 
@@ -269,9 +278,17 @@ async function markets() {
   console.log(`markets: ${items.length}/${SYMBOLS.length} quotes`);
 }
 
-for (const [name, fn] of Object.entries({ news, acled, vessels, planes, markets })) {
+const tasks = { news, acled, vessels, planes, markets };
+const mode = process.argv[2] ?? 'all';
+if (mode !== 'all' && mode !== 'news' && mode !== 'tracking') {
+  console.error('usage: tsx scripts/ingest.ts [all|news|tracking]');
+  process.exit(2);
+}
+const selected: (keyof typeof tasks)[] =
+  mode === 'news' ? ['news', 'acled'] : mode === 'tracking' ? ['vessels', 'planes', 'markets'] : ['news', 'acled', 'vessels', 'planes', 'markets'];
+for (const name of selected) {
   try {
-    await fn();
+    await tasks[name]();
   } catch (e) {
     if (e instanceof Transient) console.warn(`${name} skipped: ${e.message}`); // unfinished headlines stay unseen and are retried next run
     else { console.error(`${name} failed:`, e); process.exitCode = 1; }
