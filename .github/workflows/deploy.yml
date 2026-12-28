@@ -37,8 +37,6 @@ jobs:
           projectId: frontline-world
           channelId: live
       - name: Deploy Firestore rules
-        run: |
-          printf '%s' "$FIREBASE_SERVICE_ACCOUNT" > "$RUNNER_TEMP/firebase-service-account.json"
-          GOOGLE_APPLICATION_CREDENTIALS="$RUNNER_TEMP/firebase-service-account.json" npx --yes firebase-tools deploy --only firestore:rules --project frontline-world --non-interactive
+        run: npm run deploy:rules
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

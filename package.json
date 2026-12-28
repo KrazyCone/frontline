@@ -11,6 +11,7 @@
     "ingest:news": "tsx scripts/ingest.ts news",
     "ingest:tracking": "tsx scripts/ingest.ts tracking",
     "summarize": "tsx scripts/summarize.ts",
+    "deploy:rules": "tsx scripts/deploy-rules.ts",
     "typecheck": "tsc --noEmit"
   },
   "type": "module",
