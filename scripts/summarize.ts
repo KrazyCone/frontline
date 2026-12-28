@@ -1,12 +1,13 @@
-// Writes one summary doc per UTC hour; each user's app reads the doc nearest THEIR local 5 PM.
-// Runs from its own hourly schedule and also after every ingest (ONLY_IF_MISSING=1), because GitHub's scheduler often skips runs.
+// Writes one summary doc per day for the 5 PM Eastern slot; the app reads that slot.
+// The Cloudflare Worker starts this at 5 PM Eastern. ONLY_IF_MISSING makes backup and manual runs cheap.
 import { Transient, db, gemini } from './lib';
+import { hourId, recent5pms } from '../src/lib/time';
 import { keywords } from './util';
 
 const now = Date.now();
-const slot = (t: number) => db.doc(`summaries/${new Date(t).toISOString().slice(0, 13)}`);
-if (process.env.ONLY_IF_MISSING && (await slot(now).get()).exists) {
-  console.log('this hour already has a summary');
+const slot = db.doc(`summaries/${hourId(recent5pms(1, new Date(now))[0])}`);
+if (process.env.ONLY_IF_MISSING && (await slot.get()).exists) {
+  console.log('the summary for this 5 PM Eastern slot already exists');
   process.exit(0);
 }
 // 250 events is enough to pick the top 120 by severity and saves Firestore reads (free tier: 50k/day).
@@ -27,13 +28,7 @@ Events:
 ${top.map((e) => `- [${e.conflict} | ${e.country} | ${new Date(e.ts).toISOString().slice(0, 16)}] ${e.title}${e.summary ? ': ' + e.summary : ''}`).join('\n')}`);
     if (typeof out?.overall !== 'string' || !Array.isArray(out.conflicts)) throw new Error('Unexpected Gemini summary shape');
     const payload = { ts: now, overall: out.overall, conflicts: out.conflicts };
-    await slot(now).set(payload);
-    // A busy Gemini can skip hours, and users whose 5 PM lands in one would see nothing, so lend them this summary.
-    // shortcut: a lent summary is up to 6 hours newer than its slot; fine for a daily briefing.
-    for (let h = 1; h <= 6; h++) {
-      const missed = slot(now - h * 36e5);
-      if (!(await missed.get()).exists) await missed.set(payload);
-    }
+    await slot.set(payload);
     console.log(`summary written from ${events.length} events`);
   }
 } catch (e) {

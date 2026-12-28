@@ -1,9 +1,10 @@
 name: summarize
-# Hourly briefing and trending words. The Cloudflare Worker in scheduler/ starts this at the top of
-# every hour; the cron below is a fallback if the Worker stops. ONLY_IF_MISSING makes overlapping
-# triggers cheap (one Firestore read and exit when the hour's summary already exists).
+# Daily briefing and trending words at 5 PM Eastern. The Cloudflare Worker in scheduler/ starts this
+# at 5 PM New York time (22:00 UTC in winter, 21:00 UTC in summer); the cron below is a fallback if
+# the Worker stops. ONLY_IF_MISSING makes a backup or manual run cheap (one Firestore read and exit
+# when that day's 5 PM Eastern summary already exists).
 on:
-  schedule: [{ cron: '37 * * * *' }]
+  schedule: [{ cron: '7 22 * * *' }]
   workflow_dispatch:
 concurrency: summarize
 jobs:

@@ -1,21 +1,29 @@
 // Cloudflare Worker that starts the GitHub workflows on time.
 // GitHub's own schedule can run hours late, but workflow_dispatch starts within seconds.
-// Cron trigger: every 5 minutes. News every 5 min, tracking every 15 min, summary at minute 0.
+// Cron trigger: every 5 minutes. News every 5 min, tracking every 15 min, summary daily at 5 PM Eastern.
 // Secret needed: GITHUB_TOKEN (fine-grained token for this repo with "Actions: Read and write").
 const NEWS = 'ingest.yml';
 const TRACKING = 'tracking.yml';
 const SUMMARY = 'summarize.yml';
+const EASTERN_TZ = 'America/New_York';
 const DEFAULT_REPO = 'KrazyCone/frontline';
 const DEFAULT_REF = 'main';
 const RETRY_DELAYS_MS = [2000, 5000];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+/** Hour 0-23 in New York, so the summary stays at 5 PM through EST and EDT. */
+function easternHour(date) {
+  const parts = new Intl.DateTimeFormat('en-US', { timeZone: EASTERN_TZ, hour: 'numeric', hourCycle: 'h23' }).formatToParts(date);
+  return Number(parts.find((p) => p.type === 'hour')?.value);
+}
+
 /** Which workflows are due for a cron tick at `scheduledTime` (ms since epoch). */
 export function dueWorkflows(scheduledTime = Date.now()) {
-  const minute = new Date(scheduledTime).getUTCMinutes();
+  const date = new Date(scheduledTime);
+  const minute = date.getUTCMinutes();
   const out = [NEWS];
   if (minute % 15 === 0) out.push(TRACKING);
-  if (minute === 0) out.push(SUMMARY);
+  if (minute === 0 && easternHour(date) === 17) out.push(SUMMARY);
   return out;
 }
 

@@ -1,6 +1,6 @@
 # Frontline
 
-**A free, live map of the world's armed conflicts, with a daily briefing at 5 PM your time.**
+**A free, live map of the world's armed conflicts, with a daily briefing at 5 PM Eastern time.**
 
 Frontline pulls in news from trusted outlets, uses AI to work out *where* each story happened and what kind of event it was, and puts it on a world map next to military aircraft, ships and market moves. It runs entirely on free services (Firebase's free plan, GitHub Actions on a public repo, and a free Cloudflare Worker that starts the jobs on time), so it costs nothing to run.
 
@@ -11,7 +11,7 @@ Frontline pulls in news from trusted outlets, uses AI to work out *where* each s
 - **Live conflict map.** Events from the last few days, refreshed about every 5 minutes, a heatmap, shaded activity zones, and a tap-through panel for each event with a link to the original story.
 - **Tap a country** to see everything reported there. Tap an aircraft or a warship to see its photo and a short Wikipedia description.
 - **Military aircraft and vessels** shown live where public tracking data exists.
-- **Daily briefing.** A neutral summary of the day's developments, ready at **5 PM in your own time zone**, with the last 7 days to browse.
+- **Daily briefing.** A neutral summary of the day's developments, ready at **5 PM Eastern time**, with the last 7 days to browse.
 - **Home feed** of the most active conflicts and the latest headlines.
 - **Markets.** Defense stocks, oil, gas, gold and key currencies, plus the words that keep showing up in the news.
 - **World tension index** along the bottom of the map: a 0-100 reading of how much conflict was reported in the last 24 hours, with a 48-hour trend line. It is a rough, relative measure, not a scientific one.
@@ -27,7 +27,7 @@ GitHub Actions, started on time by a free Cloudflare Worker
   every 5 min: news RSS + GDELT + Bluesky, ACLED every 6h
         -> Gemini: is it a conflict event? where?
   every 15 min: AISStream ships, adsb.lol aircraft, Yahoo market quotes
-  hourly: Gemini summary + trending words
+  daily at 5 PM Eastern: Gemini summary + trending words
         -> Firestore database (free plan)  --------->  Your browser (React + MapLibre)
                                                        live listeners, map, feeds, daily summary
                                                        Wikipedia for plane / ship / country cards
@@ -72,7 +72,7 @@ You sign in with Google through Firebase Authentication. Frontline keeps your th
 
 ```
 src/            React app: map, home feed, daily summary, markets, settings
-scripts/        the jobs (news every 5 min, tracking every 15 min, summary hourly, power monthly)
+scripts/        the jobs (news every 5 min, tracking every 15 min, summary daily at 5 PM Eastern, power monthly)
 scheduler/      free Cloudflare Worker that starts the jobs on time
 test/           unit tests for parsing, zones and time logic (npm test)
 .github/        GitHub Actions workflows and slow backup schedules

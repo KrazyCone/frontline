@@ -3,7 +3,7 @@ main = "src/index.js"
 compatibility_date = "2026-12-28"
 
 # One cron tick every 5 minutes starts ingest.yml. The Worker itself adds tracking.yml every 15
-# minutes and summarize.yml once an hour, based on the scheduled minute.
+# minutes and summarize.yml once a day at 5 PM Eastern (22:00 UTC in winter, 21:00 UTC in summer).
 [triggers]
 crons = ["*/5 * * * *"]
 

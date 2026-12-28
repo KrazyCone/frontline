@@ -71,7 +71,7 @@ async function news() {
     if (!seen.has(id)) fresh.set(id, it);
   }
   // One Gemini batch per run. At one run every 5 minutes that is at most 288 calls/day, leaving room in
-  // Gemini's free tier (~500 requests/day) for the hourly summary and aircraft type names.
+  // Gemini's free tier (~500 requests/day) for the daily summary and aircraft type names.
   const todo = [...fresh].sort((a, b) => b[1].ts - a[1].ts).slice(0, 30);
   const done: string[] = [];
   try {
