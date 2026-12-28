@@ -14,7 +14,7 @@ Frontline pulls in news from trusted outlets, uses AI to work out *where* each s
 - **Daily briefing.** A neutral summary of the day's developments, ready at **5 PM Eastern time**, with the last 7 days to browse.
 - **Home feed** of the most active conflicts and the latest headlines.
 - **Markets.** Defense stocks, oil, gas, gold and key currencies, plus the words that keep showing up in the news.
-- **World tension index** along the bottom of the map: a 0-100 reading of how much conflict was reported in the last 24 hours, with a 48-hour trend line. It is a rough, relative measure, not a scientific one.
+- **World tension index** along the bottom of the map: 0 means world peace and 100 means an all-out world war. Each conflict active in the last 24 hours counts once, however many reports it gets: minor reports add a little, major escalation adds more. It comes with a 48-hour trend line. A rough estimate, not a scientific measure.
 - **Live replay.** Press play to fly through the newest events one by one.
 - **Search the globe** for a place, a conflict, an aircraft callsign or a ship name.
 - **English-language reports only.** Other-language headlines are filtered out before they reach the map.

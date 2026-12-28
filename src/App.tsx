@@ -1,6 +1,7 @@
 import { onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
 import { useEffect, useState } from 'react';
 import ErrorBoundary from './components/ErrorBoundary';
+import type { Sel } from './components/Sheet';
 import { DataProvider, useData } from './data';
 import { auth, isAdminEmail, provider } from './firebase';
 import { PrefsProvider } from './lib/prefs';
@@ -50,14 +51,20 @@ function Gate() {
 
 function Shell({ user }: { user: User }) {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('map');
+  // A conflict tapped on Home: open the map tab, fly there and show its info panel.
+  const [focus, setFocus] = useState<{ sel: Sel; n: number } | null>(null);
   const { err } = useData();
+  const go = (t: string, sel?: Sel) => {
+    if (sel) setFocus((p) => ({ sel, n: (p?.n ?? 0) + 1 }));
+    setTab(t as never);
+  };
   return (
     <>
       {err && <div className="banner">Data error: {err}</div>}
       <main>
-        <section className="tab" hidden={tab !== 'home'}><Home go={(t) => setTab(t as never)} /></section>
+        <section className="tab" hidden={tab !== 'home'}><Home go={go} /></section>
         <section className="tab" hidden={tab !== 'summary'}><SummaryTab /></section>
-        <section className="tab map" hidden={tab !== 'map'}><ErrorBoundary label="map"><MapTab active={tab === 'map'} canEdit={isAdminEmail(user.email)} /></ErrorBoundary></section>
+        <section className="tab map" hidden={tab !== 'map'}><ErrorBoundary label="map"><MapTab active={tab === 'map'} canEdit={isAdminEmail(user.email)} focus={focus} /></ErrorBoundary></section>
         <section className="tab map" hidden={tab !== 'cuba'}><ErrorBoundary label="cuba"><CubaTab active={tab === 'cuba'} /></ErrorBoundary></section>
         <section className="tab" hidden={tab !== 'settings'}><Settings user={user} /></section>
       </main>

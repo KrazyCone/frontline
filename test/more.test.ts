@@ -170,7 +170,7 @@ test('bluesky posts tagged with another language are skipped', () => {
   assert.equal(parseBsky({ feed: [post(['en']), post(['es']), post(undefined), post(['en', 'es'])] }).length, 3);
 });
 
-test('tension index rises with volume and severity, ignores old and power-only reports', () => {
+test('tension index rises with severity and the number of conflicts, not the number of reports', () => {
   const now = Date.now();
   const mk = (n: number, sev: 1 | 2 | 3, ageH: number, o: Partial<Ev> = {}) => Array.from({ length: n }, (_, i) => ev(i, 48.5, 37.5, now - ageH * 36e5, { severity: sev, ...o }));
   assert.equal(tensionIndex([], now), 0);
@@ -178,17 +178,34 @@ test('tension index rises with volume and severity, ignores old and power-only r
   assert.ok(busy > quiet && busy < 100);
   assert.equal(tensionIndex(mk(10, 3, 30), now), 0); // older than 24h
   assert.equal(tensionIndex(mk(10, 3, 1, { conflict: '', power: true }), now), 0);
-  assert.equal(tensionIndex(mk(30, 2, 1), now), tensionIndex(mk(30, 2, 1), now)); // 30*3 = 90 -> 38
-  assert.equal(tensionIndex(mk(30, 2, 1), now), 38);
+  // 30 reports about the same fighting still count as one conflict, the same as one report.
+  assert.equal(tensionIndex(mk(1, 2, 1), now), 2);
+  assert.equal(tensionIndex(mk(30, 2, 1), now), 2);
+  // A second conflict adds points.
+  const sudan = mk(1, 2, 1, { conflict: 'Sudan civil war', country: 'Sudan', lat: 15.5, lon: 30 });
+  assert.ok(tensionIndex([...mk(1, 2, 1), ...sudan], now) > tensionIndex(mk(1, 2, 1), now));
+  // More separate major sites inside one conflict add a little more, up to a cap: 3 + 1.5 = 4.5 of 80 -> 6.
+  const sites = [0, 1, 2, 3, 4].map((i) => ev(i, 48.5 + i * 0.5, 37.5, now - 36e5, { severity: 3 }));
+  assert.equal(tensionIndex(sites, now), 6);
+});
+
+test('tension index is 0 at world peace and 100 only at an all-out world war', () => {
+  const now = Date.now();
+  // 20 conflicts, each with major escalation at 4 separate sites = 90 points, past the world-war mark of 80.
+  const wars = Array.from({ length: 20 }, (_, c) =>
+    Array.from({ length: 4 }, (_, s) => ev(c * 10 + s, 10, 20, now - 36e5, { conflict: `World war front ${c}`, country: `Land ${c}`, severity: 3, lat: 10 + c + s, lon: 20 + s })),
+  ).flat();
+  assert.equal(tensionIndex(wars, now), 100);
+  assert.equal(tensionIndex(wars.slice(0, 4), now), 6); // one conflict alone stays low
 });
 
 test('tension series is oldest-first with 17 points and sees an earlier spike', () => {
   const now = Date.now();
-  const spike = Array.from({ length: 40 }, (_, i) => ev(i, 48.5, 37.5, now - 40 * 36e5, { severity: 3 }));
+  const spike = Array.from({ length: 40 }, (_, i) => ev(i, 48.5, 37.5, now - 40 * 36e5, { severity: 3, conflict: `Spike war ${i}`, country: 'Atlantis' }));
   const s = tensionSeries(spike, now);
   assert.equal(s.length, 17);
   assert.ok(s[3] > 0 && s[0] === 0 && s[16] === 0); // the spike enters the 24h window at -40h and ages out by now
-  assert.deepEqual([tensionLevel(10), tensionLevel(40), tensionLevel(60), tensionLevel(90)], ['Calm', 'Elevated', 'High', 'Severe']);
+  assert.deepEqual([tensionLevel(10), tensionLevel(30), tensionLevel(50), tensionLevel(70), tensionLevel(90)], ['Calm', 'Elevated', 'High', 'Severe', 'Critical']);
 });
 
 test('the most notable aircraft is ranked first', () => {

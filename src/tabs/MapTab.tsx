@@ -131,7 +131,7 @@ function setView(m: maplibregl.Map, globe: boolean) {
   setLimits(m, globe);
 }
 
-export default function MapTab({ active, canEdit = false }: { active: boolean; canEdit?: boolean }) {
+export default function MapTab({ active, canEdit = false, focus }: { active: boolean; canEdit?: boolean; focus?: { sel: Sel; n: number } | null }) {
   const { events, vessels, zones, planes, zoneStyles, strikes, expiryHours } = useData();
   const { theme } = usePrefs();
   const box = useRef<HTMLDivElement>(null);
@@ -150,7 +150,14 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
   const [q, setQ] = useState('');
   const [hits, setHits] = useState<{ label: string; sub: string; go: () => void }[] | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [paused, setPaused] = useState(false);
+  const [speed, setSpeed] = useState(1);
   const [cur, setCur] = useState<Ev | null>(null);
+  // Live replay timer state lives in refs so changing speed or pausing does not lose the current position.
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const playRef = useRef({ queue: [] as Ev[], i: 0, timer: 0 });
+  const focusDone = useRef(0);
   // Map callbacks outlive renders, so they read the latest values from here.
   const live = useRef({ events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe });
   live.current = { events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe };
@@ -363,6 +370,29 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
   }, [vis, sel, power]);
   useEffect(() => { if (active) setTimeout(() => map.current?.resize(), 0); }, [active]);
 
+  // A conflict tapped on Home: fly the map to that conflict and open its panel (most important report first).
+  useEffect(() => {
+    if (!active || !focus || focus.n === focusDone.current) return;
+    focusDone.current = focus.n;
+    const s = focus.sel;
+    if (s.kind !== 'conflict') return;
+    const c = CONFLICTS.find((x) => x.id === s.id);
+    let at: { lon: number; lat: number; zoom: number } | undefined;
+    if (c) at = { lon: c.lon, lat: c.lat, zoom: c.zoom };
+    else {
+      const name = s.other ?? s.id;
+      const evs = live.current.events.filter((e) => e.conflict === name);
+      if (evs.length) at = { lon: evs.reduce((a, e) => a + e.lon, 0) / evs.length, lat: evs.reduce((a, e) => a + e.lat, 0) / evs.length, zoom: 5 };
+    }
+    pick(c ? { kind: 'conflict', id: c.id } : s);
+    const m = map.current;
+    if (at && m) {
+      m.resize();
+      m.flyTo({ center: [at.lon, at.lat], zoom: at.zoom, essential: true });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, focus]);
+
   // Slow pulsing ring around the latest major events.
   useEffect(() => {
     let raf = 0, last = 0;
@@ -380,21 +410,46 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
     return () => cancelAnimationFrame(raf);
   }, [active]);
 
-  // Play: fly through the newest events one by one, like a live replay.
+  // Live replay: fly through the newest events one by one. Pause holds the current event. Speed scales the flight
+  // time and the wait between events: 0.25x is four times slower, 1x is the normal pace, 2x is twice as fast.
+  const liveWait = (s: number) => Math.max(1200, Math.round(6000 / s));
+  const liveAdvance = () => {
+    const p = playRef.current;
+    const e = p.queue[p.i++ % p.queue.length];
+    setCur(e);
+    map.current?.flyTo({ center: [e.lon, e.lat], zoom: 5, duration: Math.max(400, Math.round(2500 / speedRef.current)), essential: true });
+    p.timer = window.setTimeout(liveAdvance, liveWait(speedRef.current));
+  };
   useEffect(() => {
-    if (!playing) { setCur(null); return; }
-    const queue = [...live.current.events].filter((e) => Date.now() - e.ts < 24 * 36e5).sort((a, b) => b.ts - a.ts).slice(0, 40);
-    if (!queue.length) { setPlaying(false); return; }
-    let i = 0;
-    const step = () => {
-      const e = queue[i++ % queue.length];
-      setCur(e);
-      map.current?.flyTo({ center: [e.lon, e.lat], zoom: 5, duration: 2500, essential: true });
-    };
-    step();
-    const t = setInterval(step, 6000);
-    return () => clearInterval(t);
-  }, [playing]);
+    const p = playRef.current;
+    window.clearTimeout(p.timer);
+    if (!playing) {
+      p.queue = [];
+      p.i = 0;
+      map.current?.stop();
+      setCur(null);
+      setPaused(false);
+      return;
+    }
+    if (paused) { map.current?.stop(); return; }
+    if (!p.queue.length) {
+      p.queue = [...live.current.events].filter((e) => Date.now() - e.ts < 24 * 36e5).sort((a, b) => b.ts - a.ts).slice(0, 40);
+      if (!p.queue.length) { setPlaying(false); return; }
+      liveAdvance();
+    } else {
+      p.timer = window.setTimeout(liveAdvance, liveWait(speedRef.current)); // resume from the held event
+    }
+    return () => window.clearTimeout(p.timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing, paused]);
+  // Changing the speed while live is on re-times the wait before the next event.
+  useEffect(() => {
+    const p = playRef.current;
+    if (!playing || paused || !p.queue.length) return;
+    window.clearTimeout(p.timer);
+    p.timer = window.setTimeout(liveAdvance, liveWait(speed));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [speed]);
   useEffect(() => {
     (map.current?.getSource('focus') as maplibregl.GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features: cur ? [pt(cur.lon, cur.lat, {})] : [] } as never);
   }, [cur]);
@@ -460,7 +515,7 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
         <div className="seg">
           {winOptions.map((h) => <button key={h} className={winH === h ? 'on' : ''} onClick={() => setWin(h)}>{h === 24 ? '24h' : expiryLabel(h)}</button>)}
         </div>
-        <button className={playing ? 'on' : ''} onClick={() => setPlaying(!playing)} title="Fly through the latest events">{playing ? '⏸ Live' : '▶ Live'}</button>
+        <button className={playing ? 'on' : ''} onClick={() => setPlaying(!playing)} title={playing ? 'Stop the live tour' : 'Fly through the latest events'}>{playing ? '⏹ Stop' : '▶ Live'}</button>
         <button onClick={() => setGlobe(!globe)} title="Switch between the 3D globe and the flat map">{globe ? '🌐 3D' : '🗺 2D'}</button>
       </div>
       <details className="layers">
@@ -492,21 +547,34 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
           })}
         </div>
       )}
-      {cur && (
-        <button className="live" onClick={() => pick({ kind: 'event', e: cur })}>
-          <b>● LIVE</b> <span>{agoText(cur.ts)}</span> <em>{cur.title}</em> <small>{cur.source}</small>
-        </button>
-      )}
-      <div className="tension" title="Based on how many conflict reports came in over the last 24 hours, with serious ones counting more. A rough, relative measure, not a scientific one.">
-        <div>
-          <small>World tension</small>
-          <b style={{ color: tensionColor(tNow) }}>{tNow}</b>
-          <span>{tensionLevel(tNow)}</span>
-          <small style={{ color: tNow > tYesterday ? 'var(--accent)' : 'var(--muted)' }}>{tNow === tYesterday ? 'steady' : `${tNow > tYesterday ? '▲' : '▼'} ${Math.abs(tNow - tYesterday)} vs yesterday`}</small>
+      <div className="mapfoot">
+        {playing && (
+          <div className="live-ctl">
+            <button onClick={() => setPaused(!paused)}>{paused ? '▶ Resume' : '⏸ Pause'}</button>
+            <label>
+              <span>Speed</span>
+              <input type="range" min="0.25" max="2" step="0.25" value={speed} onChange={(e) => setSpeed(Number(e.target.value))} aria-label="Live tour speed" />
+              <output>{speed}x</output>
+            </label>
+          </div>
+        )}
+        {cur && (
+          <button className="live" onClick={() => pick({ kind: 'event', e: cur })}>
+            <b>{paused ? '⏸ PAUSED' : '● LIVE'}</b> <span>{agoText(cur.ts)}</span> <em>{cur.title}</em> <small>{cur.source}</small>
+          </button>
+        )}
+        <div className="tension" title="World tension from 0 (world peace) to 100 (all-out world war, like the peak of World War II). Each conflict active in the last 24 hours counts once, however many reports it gets; major escalation counts more. A rough estimate.">
+          <div>
+            <small>World tension</small>
+            <b style={{ color: tensionColor(tNow) }}>{tNow}</b>
+            <span>{tensionLevel(tNow)}</span>
+            <small className="trend" style={{ color: tNow > tYesterday ? 'var(--accent)' : 'var(--muted)' }}>{tNow === tYesterday ? 'steady' : `${tNow > tYesterday ? '▲' : '▼'} ${Math.abs(tNow - tYesterday)} vs yesterday`}</small>
+            <small className="scale">0 = peace · 100 = world war</small>
+          </div>
+          <svg viewBox="0 0 120 36" preserveAspectRatio="none" aria-label="Tension over the last 48 hours">
+            <polyline fill="none" stroke={tensionColor(tNow)} strokeWidth="2" strokeLinejoin="round" points={series.map((v, i) => `${(i * 120) / (series.length - 1)},${34 - (v / 100) * 32}`).join(' ')} />
+          </svg>
         </div>
-        <svg viewBox="0 0 120 36" preserveAspectRatio="none" aria-label="Tension over the last 48 hours">
-          <polyline fill="none" stroke={tensionColor(tNow)} strokeWidth="2" strokeLinejoin="round" points={series.map((v, i) => `${(i * 120) / (series.length - 1)},${34 - (v / 100) * 32}`).join(' ')} />
-        </svg>
       </div>
       {sel && <Sheet sel={sel} events={events} power={power} zoneStyles={zoneStyles} canEdit={canEdit} close={() => setSel(null)} pick={pick} />}
     </div>
