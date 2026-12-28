@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseCubaFlightBan, parseSuaFeatures, parseTfrDetail } from '../scripts/airspace';
+import { CUBA_SUA_FALLBACK } from '../scripts/cuba-sua';
 import { mixByCountry, parseCsv, readPlants } from '../scripts/csv';
 import { POWER_RE, isEnglish, parseBsky, vesselKind } from '../scripts/util';
 import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../src/lib/conflicts';
@@ -282,6 +283,9 @@ test('Cuba strikes stay fixed for 3 days and ignore later copies and false alarm
     rep('fam', 'U.S. military families living on the naval base at Guantanamo Bay, Cuba, have been told to avoid trips following U.S. strikes in Havana', t0, 2, 'other'),
     rep('quote', "Cuban President says any attack by the U.S. would be unjustifiable", t0, 3, 'airstrike'),
     rep('sit', 'US strikes on Cuba: The situation on the ground', t0, 2, 'airstrike'),
+    rep('just', 'Trump gives shifting justifications for Cuba strikes', t0, 3, 'airstrike'),
+    rep('concern', "UK expresses 'concern' over US strike on Cuba without condemning Trump's actions", t0, 3, 'airstrike'),
+    rep('possible', 'Trump says more strikes on Cuba are possible', t0, 3, 'airstrike'),
   ];
   assert.equal(cubaStrikes(bad, t0 + 3 * 36e5).length, 0);
 });
@@ -302,6 +306,7 @@ test('the landing banner only flips for an actual ground landing report', () => 
     report('gtmo', 'US troops on the ground at Guantanamo Bay remain on alert'),
     report('urge', 'A war is not the answer: Trump urged not to invade Cuba'),
     report('question', 'Did US troops land in Cuba?'),
+    report('history', "The U.S. military, using F-35 fighter jets, launched a precision strike against Cuba. It's the most direct military confrontation with Cuba since the failed Bay of Pigs invasion 65 years ago."),
   ];
   assert.equal(cubaLanding(others, now), undefined);
   for (const [id, title] of [
@@ -335,6 +340,10 @@ test('FAA special use airspace merges altitude bands into one area', () => {
   assert.equal(r.properties.kind, 'sua-restricted');
   assert.equal(r.properties.name, 'Restricted area R-2916');
   assert.equal(parseSuaFeatures(null).length, 0);
+  const saved = parseSuaFeatures(CUBA_SUA_FALLBACK);
+  assert.equal(saved.length, 15);
+  assert.equal(saved.filter((f) => f.properties.kind === 'sua-restricted').length, 3);
+  assert.equal(saved.filter((f) => f.properties.kind === 'sua-military').length, 12);
 });
 
 test('FAA TFR detail XML becomes a map polygon', () => {

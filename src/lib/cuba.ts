@@ -28,10 +28,10 @@ const ATTACK_TYPES = new Set(['airstrike', 'explosion', 'shelling']);
 // Clear attack wording for reports that were typed as something else.
 const EXPLICIT_ATTACK = /\b(?:airstrikes?|air strikes?|missile (?:strikes?|attacks?)|drone (?:strikes?|attacks?)|strikes? (?:on|hit|hits)|struck|bombed|bombing|explosions?|shelling|shelled|hit by|destroyed by|attack on)\b/i;
 // Stories about the aftermath, reactions or summaries are not a new strike or a real attack report.
-const NOT_A_STRIKE = /\b(?:families living|told to avoid|embassy|consulate|celebrat\w*|hail|condemn\w*|sever\w*|diplomatic relations|justify|justifies|defends?|defending|protests?|rally|live updates|what we know|explainer|analysis|opinion|situation on the ground)\b/i;
+const NOT_A_STRIKE = /\b(?:families living|told to avoid|embassy|consulate|celebrat\w*|flooded|hail|condemn\w*|sever\w*|diplomatic relations|justif\w*|shifting|defen[ds]\w*|protest\w*|rally|live updates|what we know|what to know|here'?s what|explain\w*|maps? and charts|analysis|opinion|situation on the ground|concern(?:s|ed)?|slams?|blasts?|accuses?|violation|aggression|sanctions?|evacuat\w*|shelter|urges?|calls? (?:for|on)|demands?|warns?|threatens?|reaction\w*|responds?|response)\b/i;
 const NOT_AN_ATTACK = /\b(?:after|following|amid|ahead of|families|embassy|consulate|warns?|urges?|condemn\w*|says|said|claims?|denies|denied|celebrat\w*|hail|reacts?|protests?|rally|live updates|what we know|explainer|analysis|opinion|situation on the ground|justify|defends?|threat|talks?|diplomatic|relations|evacuat\w*|shelter|drills?|rehearsals?|exercises?|training)\b/i;
 // Conditional, planned or speculative wording anywhere is never a strike or a landing.
-const SPECULATION = /\b(?:would|could|might|may|if|whether|weighs?|weighing|mulls?|considers?|considering|plans?|planned|planning|prepares?|preparing|expected|poised|ready to|set to|fears?|braces?|threatens?|urges?|urged|should|must|what if|analysis|explainer|opinion|preview|hypothetical|scenario|simulation|war games?)\b/i;
+const SPECULATION = /\b(?:would|could|might|may|if|whether|weighs?|weighing|mulls?|considers?|considering|plans?|planned|planning|prepares?|preparing|expected|poised|ready to|set to|fears?|braces?|threatens?|urges?|urged|should|must|what if|possible|possibly|potential|speculat\w*|analysis|explainer|opinion|preview|hypothetical|scenario|simulation|war games?)\b/i;
 const OPENING_WARN = /^[^,.]{0,80}?\b(?:warns?|warning)\b/i;
 
 /** True when one event reports an attack on Cuba. Plans, quotes and reactions do not count. */
@@ -46,9 +46,8 @@ export function isCubaStrike(e: StrikeInput, now = Date.now(), hours = STRIKE_HO
 
 const cellOf = (e: Pick<Ev, 'lat' | 'lon'>) => `${Math.round(e.lat * 10)}|${Math.round(e.lon * 10)}`;
 const REPEAT_WINDOW_HOURS = 24;
-const NEW_STRIKE = /\b(?:again|second (?:wave|round|strike)|new (?:us )?(?:strikes?|attacks?)|more (?:us )?(?:strikes?|attacks?)|fresh (?:strikes?|attacks?)|renewed|another (?:strike|attack))\b/i;
 
-/** Group attack reports at one place into separate strikes. A new group starts after 24 hours or on a clear "new strike" wording. */
+/** Group attack reports at one place into separate strikes. A new group starts 24 hours after the first report. */
 function strikeGroups(events: Ev[], now = Date.now()): Ev[][] {
   const byCell = new Map<string, Ev[]>();
   for (const e of events) {
@@ -64,7 +63,7 @@ function strikeGroups(events: Ev[], now = Date.now()): Ev[][] {
     let cur: Ev[] = [];
     let start = 0;
     for (const e of list) {
-      if (cur.length && (e.ts - start > REPEAT_WINDOW_HOURS * 36e5 || NEW_STRIKE.test(e.title))) {
+      if (cur.length && e.ts - start > REPEAT_WINDOW_HOURS * 36e5) {
         out.push(cur);
         cur = [];
       }
@@ -77,10 +76,11 @@ function strikeGroups(events: Ev[], now = Date.now()): Ev[][] {
 }
 
 /** Freeze one strike from the reports known when it is first recorded. */
-export function strikeFromReports(list: Ev[], now = Date.now()): Strike {
+export function strikeFromReports(list: Ev[], _now = Date.now()): Strike {
   const severity = Math.max(...list.map((e) => e.severity)) as 1 | 2 | 3;
-  const strong = list.filter((e) => e.severity === severity);
-  const best = bestEvent(strong, now) ?? bestEvent(list, now) ?? list[0];
+  // Anchor the bar to the first report with the strike's top importance, so the wording stays stable.
+  const strong = list.filter((e) => e.severity === severity).sort((a, b) => a.ts - b.ts);
+  const best = strong[0] ?? [...list].sort((a, b) => a.ts - b.ts)[0];
   const firstTs = Math.min(...list.map((e) => e.ts));
   const cell = cellOf(list[0]);
   return {
@@ -116,8 +116,7 @@ export function mergeStrikes(existing: Strike[], fresh: Ev[], now = Date.now()):
   for (const list of strikeGroups(fresh, now)) {
     const cell = cellOf(list[0]);
     const first = Math.min(...list.map((e) => e.ts));
-    const marked = list.some((e) => NEW_STRIKE.test(e.title));
-    const copy = items.some((s) => s.cell === cell && Math.abs(first - s.firstTs) <= REPEAT_WINDOW_HOURS * 36e5 && !marked);
+    const copy = items.some((s) => s.cell === cell && Math.abs(first - s.firstTs) <= REPEAT_WINDOW_HOURS * 36e5);
     if (copy) continue;
     items.push(strikeFromReports(list, now));
     added++;
@@ -128,10 +127,10 @@ export function mergeStrikes(existing: Strike[], fresh: Ev[], now = Date.now()):
 
 // A real landing report names US ground troops (not just "US") and says they are on Cuban soil or landing there.
 const US_TROOP_ACTOR = /\b(?:(?:us|u\.s\.|united states|american)\s+(?:military\s+)?(?:troops?|soldiers?|marines?|paratroopers?|commandos?|infantry|ground forces?|armed forces?|combat forces?|combat troops?|special forces?|navy seals?|army|military|forces?))\b/i;
-const LANDING_VERB = /\b(?:landed|lands?|landing(?!\s*(?:strip|pad|field|gear|zone))|come ashore|comes ashore|came ashore|went ashore|go ashore|ashore|beachhead|ground incursion|ground invasion|amphibious (?:landing|assault|invasion)|invaded|invades?|invasion(?: of)?)\b/i;
+const LANDING_VERB = /\b(?:landed|lands?|landing(?!\s*(?:strip|pad|field|gear|zone))|come ashore|comes ashore|came ashore|went ashore|go ashore|ashore|beachhead|ground incursion|ground invasion|amphibious (?:landing|assault|invasion)|invaded|invades?)\b/i;
 const ON_GROUND = /\b(?:on (?:the )?ground|boots on the ground|ground troops|ground forces)\b/i;
 const GROUND_ACTION = /\b(?:ground (?:operation|offensive|invasion|incursion|assault)|amphibious (?:landing|assault|invasion)|invasion of cuba|invades? cuba|invaded cuba|landing in cuba|landing on cuba|landed in cuba|entered cuba|enter cuba)\b/i;
-const NOT_LANDING = /\b(?:no|not|never|without|den(?:y|ies|ied)|false|rumou?rs?|hoax|satire|unconfirmed|reportedly|allegedly|if|would|could|might|may|expected|plans?|planned|planning|weighs?|weighing|mulls?|considers?|considering|threat(?:s|ens|ened|ening)?|fears?|drills?|rehearsals?|exercises?|training|warn(?:s|ed|ing)?|urges?|urged|urge|calls? for|called for|should|must|prepares?|preparing|prepared|poised|ready to|set to|to land|will land|will invade|hypothetical|scenario|simulation|war games?|what if|whether|analysis|explainer|opinion|preview|questions?|debate|speculat\w*|possib(?:le|ly)|potential|situation on the ground|what we know|live updates|takeaways|timeline)\b/i;
+const NOT_LANDING = /\b(?:no|not|never|without|den(?:y|ies|ied)|false|rumou?rs?|hoax|satire|unconfirmed|reportedly|allegedly|if|would|could|might|may|expected|plans?|planned|planning|weighs?|weighing|mulls?|considers?|considering|threat(?:s|ens|ened|ening)?|fears?|drills?|rehearsals?|exercises?|training|warn(?:s|ed|ing)?|urges?|urged|urge|calls? for|called for|should|must|prepares?|preparing|prepared|poised|ready to|set to|to land|will land|will invade|hypothetical|scenario|simulation|war games?|what if|whether|analysis|explainer|opinion|preview|questions?|debate|speculat\w*|possib(?:le|ly)|potential|situation on the ground|what we know|live updates|takeaways|timeline|bay of pigs|failed\b[^.]{0,30}\binvasion|since\b[^.]{0,60}\binvasion|years ago)\b/i;
 const QUESTION_LEAD = /^(?:did|has|have|is|are|was|were|will|would|could|should|can|why|how|what|where|when|who)\b/i;
 
 /**

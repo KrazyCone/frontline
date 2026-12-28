@@ -162,14 +162,17 @@ async function news() {
  * Keep saved strikes frozen for 3 days. On the first run this seeds the list from recent events;
  * after that, copies of an active strike are ignored and only genuinely new strikes are added.
  */
+const STRIKES_VERSION = 2;
+
 async function updateStrikes(fresh: Ev[]) {
   const ref = db.doc('strikes/latest');
   const snap = await ref.get();
   const now = Date.now();
+  const data = snap.data();
   let items: Strike[];
   let seeded = false;
-  if (snap.exists) {
-    items = (snap.data()?.items ?? []) as Strike[];
+  if (snap.exists && data?.v === STRIKES_VERSION) {
+    items = (data.items ?? []) as Strike[];
   } else {
     const recent = await db.collection('events').where('ts', '>', now - 72 * 36e5).orderBy('ts', 'desc').limit(600).get();
     const stored = recent.docs.map((d) => ({ id: d.id, ...d.data() } as Ev));
@@ -180,7 +183,7 @@ async function updateStrikes(fresh: Ev[]) {
   const before = items.filter((s) => s.expiresAt > now).map((s) => `${s.id}:${s.reports}:${s.severity}`).join('|');
   const next = mergeStrikes(items, fresh, now);
   const after = next.items.map((s) => `${s.id}:${s.reports}:${s.severity}`).join('|');
-  if (seeded || next.added > 0 || before !== after) await ref.set({ ts: now, items: next.items });
+  if (seeded || next.added > 0 || before !== after) await ref.set({ v: STRIKES_VERSION, ts: now, items: next.items });
   console.log(`strikes: ${next.added} new, ${next.items.length} active`);
 }
 

@@ -1,5 +1,6 @@
-// Free FAA feeds for the Cuba tab: temporary flight restrictions near Florida/Puerto Rico and
-// the current Cuba (Havana FIR) flight prohibition listed on the FAA restrictions page.
+// Free FAA feeds for the Cuba tab: temporary flight restrictions near Florida/Puerto Rico,
+// Cuba-focused special use airspace, and the current Cuba (Havana FIR) flight prohibition.
+import { CUBA_SUA_FALLBACK } from './cuba-sua';
 
 export type AirspaceFeature = {
   type: 'Feature';
@@ -249,12 +250,20 @@ export async function fetchAirspaceFeatures(get: (url: string) => Promise<Respon
   } catch (e) {
     console.warn('tfr list failed:', (e as Error).message);
   }
+  let sua: AirspaceFeature[] = [];
   try {
     const url = `${SUA_QUERY}?where=${encodeURIComponent(SUA_WHERE)}&outFields=${encodeURIComponent(SUA_FIELDS)}&outSR=4326&maxAllowableOffset=0.002&f=geojson`;
-    features.push(...parseSuaFeatures(await (await get(url)).json()));
+    const gj = await (await get(url)).json();
+    sua = parseSuaFeatures(gj);
+    if (!sua.length) throw new Error(`empty live answer: ${JSON.stringify((gj as { error?: unknown } | null)?.error ?? gj).slice(0, 180)}`);
   } catch (e) {
-    console.warn('FAA special use airspace failed:', (e as Error).message);
+    console.warn('FAA special use airspace live feed failed:', (e as Error).message);
   }
+  if (!sua.length) {
+    sua = parseSuaFeatures(CUBA_SUA_FALLBACK);
+    console.warn(`FAA special use airspace: using saved copy (${sua.length} areas)`);
+  }
+  features.push(...sua);
   try {
     // faa.gov returns 403 to non-browser user agents, so this one page uses a plain browser-style request.
     const res = await fetch(usRestrictions, { headers: { 'user-agent': 'Mozilla/5.0', accept: 'text/html,application/xhtml+xml' } });
