@@ -7,6 +7,7 @@ import { POWER_RE, isEnglish, parseBsky, vesselKind } from '../scripts/util';
 import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../src/lib/conflicts';
 import { normCountry } from '../src/lib/countries';
 import { cubaLanding, cubaStrikes, mergeStrikes } from '../src/lib/cuba';
+import { HORIZONS, RISK_LABEL, describeRegion, horizonLabel, isRiskDue, nextHorizon, normalizeRisk, parseRiskJson, riskLevel, summarizeKeyWest } from '../src/lib/invasion';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../src/lib/kinds';
 import { bestEvent, bestPerDot } from '../src/lib/ranking';
 import { tensionIndex, tensionLevel, tensionSeries } from '../src/lib/tension';
@@ -372,4 +373,70 @@ test('FAA Cuba flight ban becomes a map polygon', () => {
   assert.match(String(f.properties.url), /KICZ_NOTAM_A0060_26_MUFH\.pdf$/);
   assert.equal(f.geometry.type, 'Polygon');
   assert.equal(parseCubaFlightBan('<p>No notices</p>'), null);
+});
+
+test('invasion risk output clamps, orders horizons and parses wrapped JSON', () => {
+  assert.equal(parseRiskJson('no json here'), null);
+  assert.equal(parseRiskJson('{broken'), null);
+  const wrapped = 'Here is the estimate:\n```json\n{"p12":"4%","p24":3,"p72":120,"why12":"Quiet so far","why24":"","why72":"High alert","signals":["a","b","c","d","e","f","g"]}\n```';
+  const raw = parseRiskJson(wrapped);
+  assert.ok(raw);
+  const r = normalizeRisk(raw)!;
+  assert.deepEqual([r.h12.p, r.h24.p, r.h72.p], [4, 4, 100]);
+  assert.equal(r.h12.why, 'Quiet so far');
+  assert.equal(r.h24.why, 'AI estimate of 4% for this window.');
+  assert.equal(r.signals.length, 6);
+  assert.equal(normalizeRisk({ p12: 1, p24: 2 }), null);
+  assert.equal(normalizeRisk(null), null);
+  assert.equal(normalizeRisk([1, 2, 3]), null);
+});
+
+test('invasion risk card cycles 12 hours, 24 hours and 3 days and maps levels', () => {
+  assert.deepEqual(HORIZONS.map(horizonLabel), ['12 hours', '24 hours', '3 days']);
+  assert.deepEqual([nextHorizon(12), nextHorizon(24), nextHorizon(72)], [24, 72, 12]);
+  assert.deepEqual([0, 9, 10, 24, 25, 49, 50, 74, 75, 100].map(riskLevel), ['low', 'low', 'guarded', 'guarded', 'elevated', 'elevated', 'high', 'high', 'severe', 'severe']);
+  assert.equal(RISK_LABEL.severe, 'Severe');
+});
+
+test('invasion risk scan is due once in each half-hour slot', () => {
+  const t = Date.parse('2026-12-28T19:00:00Z');
+  assert.equal(isRiskDue(0, t), true);
+  assert.equal(isRiskDue(t + 5 * 60e3, t + 29 * 60e3), false);
+  assert.equal(isRiskDue(t + 5 * 60e3, t + 30 * 60e3), true);
+});
+
+test('Key West traffic and live regional data reach the AI prompt', () => {
+  const kw = summarizeKeyWest([
+    { flight: 'RCH123', t: 'C17', lat: 23.9, lon: -81.76, alt_baro: 8000, track: 0 }, // south of Key West, heading north: inbound
+    { flight: 'UAL592', t: 'B737', lat: 25.4, lon: -81.76, alt_baro: 21000, track: 0 }, // north of Key West, heading north: away
+    { flight: 'FAR1', t: 'B738', lat: 28, lon: -81.76, alt_baro: 30000, track: 180 }, // too far away
+  ]);
+  assert.equal(kw.total, 2);
+  assert.equal(kw.inbound, 1);
+  assert.equal(kw.aircraft[0].flight, 'RCH123');
+  const now = Date.parse('2026-12-28T19:00:00Z');
+  const text = describeRegion({
+    planes: [
+      { hex: 'a', flight: 'RCH123', t: 'C17', desc: 'Boeing C-17 Globemaster III', lat: 24.55, lon: -81.7, alt: 2000, trk: 180 },
+      { hex: 'b', flight: 'FAR9', t: 'B52', lat: 40, lon: -100, alt: 30000 },
+    ],
+    vessels: [
+      { mmsi: 1, name: 'USS Iwo Jima', lat: 23.5, lon: -82.5, navy: true, kind: 'navy', hdg: 90 },
+      { mmsi: 2, name: 'FAR SHIP', lat: 45, lon: -30, navy: true, hdg: 0 },
+    ],
+    events: [
+      { id: 'e', title: 'US moves Marines toward Key West', lat: 24.5, lon: -81.7, country: 'United States', conflict: 'US-Cuba conflict', type: 'other', severity: 2, source: 'test', ts: now - 3600e3 },
+      { id: 'old', title: 'Old Cuba story', lat: 23.1, lon: -82.4, country: 'Cuba', conflict: 'US-Cuba conflict', type: 'other', severity: 1, source: 'test', ts: now - 30 * 36e5 },
+    ],
+    keyWest: kw,
+  }, now);
+  assert.match(text, /RCH123/);
+  assert.doesNotMatch(text, /FAR9/);
+  assert.match(text, /USS Iwo Jima/);
+  assert.doesNotMatch(text, /FAR SHIP/);
+  assert.match(text, /US moves Marines toward Key West/);
+  assert.doesNotMatch(text, /Old Cuba story/);
+  assert.match(text, /INBOUND toward Key West/);
+  assert.match(text, /1 heading toward Key West/);
+  assert.match(text, /1 naval/);
 });

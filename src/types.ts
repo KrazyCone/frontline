@@ -25,6 +25,20 @@ export type Strike = {
   firstTs: number;
   expiresAt: number;
 };
+/** One time-window estimate from the 30-minute AI ground-invasion risk check. p is 0-100. */
+export type RiskHorizon = { p: number; why: string };
+/** Likelihood that a US ground invasion of Cuba starts in the next 12 hours, 24 hours or 3 days. */
+export type InvasionRisk = {
+  ts: number;
+  h12: RiskHorizon;
+  h24: RiskHorizon;
+  h72: RiskHorizon;
+  signals: string[];
+  sources: { title: string; url: string }[];
+  /** False only when the web search failed and the estimate used live data alone. */
+  web: boolean;
+  model?: string;
+};
 export type Plane = { hex: string; flight?: string; t?: string; desc?: string; lat: number; lon: number; alt?: number; trk?: number };
 export type Vessel = { mmsi: number; name: string; lat: number; lon: number; navy: boolean; hdg?: number; kind?: string };
 export type Quote = { sym: string; label: string; group: string; price: number; pct: number };

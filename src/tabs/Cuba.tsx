@@ -7,6 +7,7 @@ import { useData } from '../data';
 import { conflictFor } from '../lib/conflicts';
 import { AMERICAS_BOUNDS, CUBA_HOME_BOUNDS, checkedEt, cubaLanding, inAmericas, isCubaEvent } from '../lib/cuba';
 import { addIcons } from '../lib/icons';
+import { RISK_LABEL, horizonLabel, nextHorizon, riskLevel, type Horizon } from '../lib/invasion';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib/kinds';
 import { usePrefs } from '../lib/prefs';
 import { bestEvent, bestPerDot } from '../lib/ranking';
@@ -90,13 +91,14 @@ function setup(m: maplibregl.Map) {
 }
 
 export default function CubaTab({ active }: { active: boolean }) {
-  const { events, planes, vessels, airspace, zoneStyles, strikes: savedStrikes } = useData();
+  const { events, planes, vessels, airspace, zoneStyles, strikes: savedStrikes, invasion } = useData();
   const { theme } = usePrefs();
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | undefined>(undefined);
   const firstTheme = useRef(true);
   const [vis, setVis] = useState<Record<string, boolean>>(() => Object.fromEntries(Object.keys(GROUPS).map((k) => [k, DEFAULT_ON.has(k)])));
   const [sel, setSel] = useState<Sel | null>(null);
+  const [horizon, setHorizon] = useState<Horizon>(12);
   const [now, setNow] = useState(() => Date.now());
   const live = useRef({ events, planes, vessels, airspace, theme, vis });
   live.current = { events, planes, vessels, airspace, theme, vis };
@@ -110,6 +112,12 @@ export default function CubaTab({ active }: { active: boolean }) {
   const strikes = useMemo(() => savedStrikes.filter((s) => s.expiresAt > now).sort((a, b) => b.firstTs - a.firstTs), [savedStrikes, now]);
   const landing = useMemo(() => cubaLanding(events), [events]);
   const checked = useMemo(() => checkedEt(), [events]);
+  const riskKey = horizon === 12 ? 'h12' : horizon === 24 ? 'h24' : 'h72';
+  const risk = invasion?.[riskKey];
+  const riskLvl = risk ? riskLevel(risk.p) : null;
+  const next = nextHorizon(horizon);
+  const sources = (invasion?.sources ?? []).filter((s) => /^https?:\/\//i.test(s.url));
+  const signals = invasion?.signals ?? [];
 
   const pick = (s: Sel | null, fly?: { lon: number; lat: number; zoom: number }) => {
     setSel(s);
@@ -207,6 +215,44 @@ export default function CubaTab({ active }: { active: boolean }) {
             <b>No US landing in Cuba reported</b>
             <small>{checked} · from Frontline headlines</small>
           </div>
+        </div>
+      )}
+
+      {invasion && risk && riskLvl && (
+        <div className="risk-box">
+          <button
+            type="button"
+            className={`risk-card ${riskLvl}`}
+            onClick={() => setHorizon(next)}
+            aria-label={`US ground invasion risk of Cuba: ${risk.p} percent in the next ${horizonLabel(horizon)}. Tap to switch to ${horizonLabel(next)}.`}
+          >
+            <div className="risk-head">
+              <span>US ground invasion risk</span>
+              <em>Next {horizonLabel(horizon)}</em>
+            </div>
+            <div className="risk-main">
+              <b>{risk.p}%</b>
+              <span>{RISK_LABEL[riskLvl]}</span>
+              <small>Tap for {horizonLabel(next)} ›</small>
+            </div>
+            <div className="risk-progress" aria-hidden="true"><i style={{ width: `${risk.p}%` }} /></div>
+            <p className="risk-why">{risk.why}</p>
+            <small className="risk-meta">
+              {invasion.web === false ? 'AI estimate · web search unavailable' : 'AI web scan'} · updated {agoText(invasion.ts)}
+              {sources.length ? ` · ${sources.length} sources` : ''}
+            </small>
+          </button>
+          {(signals.length > 0 || sources.length > 0) && (
+            <details className="risk-more">
+              <summary>What the AI looked at</summary>
+              {signals.length > 0 && <ul>{signals.map((s, i) => <li key={i}>{s}</li>)}</ul>}
+              {sources.length > 0 && (
+                <div className="risk-sources">
+                  {sources.map((s, i) => <a key={i} href={s.url} target="_blank" rel="noreferrer">{s.title} ↗</a>)}
+                </div>
+              )}
+            </details>
+          )}
         </div>
       )}
 

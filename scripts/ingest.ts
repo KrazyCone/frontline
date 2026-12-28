@@ -3,6 +3,7 @@
 // Each source is independent: one failing doesn't stop the others.
 import { createHash } from 'node:crypto';
 import { fetchAirspaceFeatures } from './airspace';
+import { runInvasionRisk } from './invasion';
 import type { Ev, Strike } from '../src/types';
 import { cubaLanding, cubaStrikes, inCuba, isCubaEvent, mergeStrikes } from '../src/lib/cuba';
 import { Transient, db, gemini } from './lib';
@@ -284,6 +285,7 @@ const BOXES = [
   [[40, 27], [47, 42]], // Black Sea
   [[31, 29], [37, 37]], // Eastern Mediterranean
   [[21, 117], [27, 123]], // Taiwan Strait
+  [[19, -87], [31, -77]], // Cuba / Florida Straits / Key West
 ];
 async function vessels() {
   const key = process.env.AISSTREAM_KEY;
@@ -387,7 +389,7 @@ async function airspace() {
   console.log(`airspace: ${features.length} areas (${count((k) => k === 'tfr')} TFR, ${count((k) => k.startsWith('sua'))} special use, ${count((k) => k === 'cuba-ban')} Cuba ban)`);
 }
 
-const tasks = { news, acled, vessels, planes, markets, airspace };
+const tasks = { news, acled, invasion: runInvasionRisk, vessels, planes, markets, airspace };
 const mode = process.argv[2] ?? 'all';
 if (mode !== 'all' && mode !== 'news' && mode !== 'tracking') {
   console.error('usage: tsx scripts/ingest.ts [all|news|tracking]');
@@ -395,7 +397,7 @@ if (mode !== 'all' && mode !== 'news' && mode !== 'tracking') {
 }
 if (process.env.DIAG === 'true' || process.env.DIAG === '1') await diagnose();
 const selected: (keyof typeof tasks)[] =
-  mode === 'news' ? ['news', 'acled'] : mode === 'tracking' ? ['vessels', 'planes', 'markets', 'airspace'] : ['news', 'acled', 'vessels', 'planes', 'markets', 'airspace'];
+  mode === 'news' ? ['news', 'acled', 'invasion'] : mode === 'tracking' ? ['vessels', 'planes', 'markets', 'airspace'] : ['news', 'acled', 'invasion', 'vessels', 'planes', 'markets', 'airspace'];
 for (const name of selected) {
   try {
     await tasks[name]();

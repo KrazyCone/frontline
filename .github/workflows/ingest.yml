@@ -10,6 +10,10 @@ on:
         description: 'Log recent stored events (debug)'
         type: boolean
         default: false
+      risk:
+        description: 'Force a fresh ground invasion risk check (debug)'
+        type: boolean
+        default: false
 concurrency: ingest
 jobs:
   run:
@@ -28,3 +32,4 @@ jobs:
           ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
           ACLED_PASSWORD: ${{ secrets.ACLED_PASSWORD }}
           DIAG: ${{ inputs.diag }}
+          FORCE_RISK: ${{ inputs.risk }}

@@ -149,6 +149,28 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
   .strike-ticker { overflow-x: auto; }
   .strike-group[aria-hidden='true'] { display: none; }
 }
+/* Cuba tab: AI ground invasion risk card (tap switches 12 hours, 24 hours, 3 days) */
+.risk-box { flex: none; background: var(--panel); border-bottom: 1px solid var(--line); }
+.risk-card { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: var(--panel); color: var(--text); padding: 8px 14px 7px; }
+.risk-card.low { --risk: #32d74b; } .risk-card.guarded { --risk: #ffd60a; } .risk-card.elevated { --risk: #ff9f0a; } .risk-card.high { --risk: #ff6b35; } .risk-card.severe { --risk: #ff453a; }
+:root[data-theme='light'] .risk-card.low { --risk: #15803d; } :root[data-theme='light'] .risk-card.guarded { --risk: #a16207; } :root[data-theme='light'] .risk-card.elevated { --risk: #c2410c; }
+.risk-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 10.5px; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; color: var(--muted); }
+.risk-head em { font-style: normal; font-size: 12px; letter-spacing: 0; text-transform: none; color: var(--text); white-space: nowrap; }
+.risk-main { display: flex; align-items: baseline; gap: 8px; margin-top: 1px; }
+.risk-main b { font-size: 28px; line-height: 1.05; color: var(--risk); }
+.risk-main span { font-size: 13px; font-weight: 700; color: var(--risk); }
+.risk-main small { margin-left: auto; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.risk-progress { height: 5px; border-radius: 3px; background: var(--line); overflow: hidden; margin: 4px 0 5px; }
+.risk-progress i { display: block; height: 100%; border-radius: 3px; background: var(--risk); }
+.risk-why { margin: 0; font-size: 12px; line-height: 1.35; color: var(--text); }
+.risk-meta { margin-top: 2px; font-size: 10.5px; color: var(--muted); }
+.risk-more { border-top: 1px dashed var(--line); margin: 0 14px; padding: 5px 0 6px; font-size: 12px; }
+.risk-more summary { cursor: pointer; color: var(--muted); font-size: 11px; }
+.risk-more ul { margin: 5px 0 6px; padding-left: 18px; }
+.risk-more li { margin: 2px 0; }
+.risk-sources { display: flex; flex-wrap: wrap; gap: 3px 10px; color: var(--muted); }
+.risk-sources a { color: var(--muted); }
+.risk-more[open] { padding-bottom: 8px; }
 .cuba-map { position: relative; flex: 1; min-height: 0; }
 .cuba-map .layers { top: 48px; right: 8px; max-height: calc(100% - 112px); overflow: auto; background: color-mix(in srgb, var(--panel) 92%, transparent); backdrop-filter: blur(8px); }
 .cuba-reset, .cuba-news-btn { position: absolute; z-index: 2; background: color-mix(in srgb, var(--panel) 90%, transparent); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; padding: 7px 11px; font-size: 13px; box-shadow: 0 2px 10px rgba(0,0,0,.25); }
