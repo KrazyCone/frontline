@@ -15,6 +15,16 @@ export type Ev = {
   /** True when the report is about a blackout or damage to electricity infrastructure. */
   power?: boolean;
 };
+/** One frozen strike on Cuba. It is saved once and kept until expiresAt, 3 days after it was first reported. */
+export type Strike = {
+  id: string;
+  cell: string;
+  severity: 1 | 2 | 3;
+  best: Ev;
+  reports: number;
+  firstTs: number;
+  expiresAt: number;
+};
 export type Plane = { hex: string; flight?: string; t?: string; desc?: string; lat: number; lon: number; alt?: number; trk?: number };
 export type Vessel = { mmsi: number; name: string; lat: number; lon: number; navy: boolean; hdg?: number; kind?: string };
 export type Quote = { sym: string; label: string; group: string; price: number; pct: number };

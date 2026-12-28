@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from './firebase';
-import type { AirspaceNotice, Ev, Plane, Quote, Summary, Vessel, Word, Zone, ZoneStyle } from './types';
+import type { AirspaceNotice, Ev, Plane, Quote, Strike, Summary, Vessel, Word, Zone, ZoneStyle } from './types';
 
 type Data = {
-  events: Ev[]; vessels: Vessel[]; planes: Plane[]; quotes: Quote[]; words: Word[]; zones: Zone[]; zoneStyles: ZoneStyle[]; airspace: AirspaceNotice[];
+  events: Ev[]; vessels: Vessel[]; planes: Plane[]; quotes: Quote[]; words: Word[]; zones: Zone[]; zoneStyles: ZoneStyle[]; airspace: AirspaceNotice[]; strikes: Strike[];
   latest?: Summary; err: string;
 };
 const Ctx = createContext<Data>(null as never);
@@ -12,7 +12,7 @@ export const useData = () => useContext(Ctx);
 
 /** One set of live Firestore listeners shared by every tab. */
 export function DataProvider({ children }: { children: ReactNode }) {
-  const [d, setD] = useState<Data>({ events: [], vessels: [], planes: [], quotes: [], words: [], zones: [], zoneStyles: [], airspace: [], err: '' });
+  const [d, setD] = useState<Data>({ events: [], vessels: [], planes: [], quotes: [], words: [], zones: [], zoneStyles: [], airspace: [], strikes: [], err: '' });
   useEffect(() => {
     const set = (p: Partial<Data>) => setD((x) => ({ ...x, ...p }));
     // Name the failing source so a permissions or index problem is easy to pin down.
@@ -28,6 +28,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       onSnapshot(collection(db, 'zones'), (s) => set({ zones: s.docs.map((x) => ({ id: x.id, ...x.data() }) as Zone) }), err('zones')),
       onSnapshot(collection(db, 'zoneStyles'), (s) => set({ zoneStyles: s.docs.map((x) => ({ id: x.id, ...x.data() }) as ZoneStyle) }), err('zoneStyles')),
       onSnapshot(doc(db, 'airspace', 'latest'), (s) => set({ airspace: (s.data()?.features ?? []) as AirspaceNotice[] }), err('airspace')),
+      onSnapshot(doc(db, 'strikes', 'latest'), (s) => set({ strikes: (s.data()?.items ?? []) as Strike[] }), err('strikes')),
       onSnapshot(query(collection(db, 'summaries'), orderBy('ts', 'desc'), limit(1)),
         (s) => set({ latest: s.docs[0]?.data() as Summary | undefined }), err('summaries')),
     ];

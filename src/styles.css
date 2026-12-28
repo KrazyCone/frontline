@@ -137,6 +137,8 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
 .strike-ticker:hover .strike-track, .strike-ticker:active .strike-track, .strike-ticker:focus-within .strike-track { animation-play-state: paused; }
 .strike-group { display: flex; gap: 6px; padding-right: 6px; }
 .strike-bar { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 5px 9px; font: inherit; font-size: 12px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.strike-icon { flex: none; display: inline-flex; align-items: center; }
+.strike-icon svg { display: block; }
 .strike-bar b { font-size: 10px; letter-spacing: .05em; }
 .strike-bar em { font-style: normal; opacity: .8; }
 .strike-bar.red { background: #e03131; color: #fff; }

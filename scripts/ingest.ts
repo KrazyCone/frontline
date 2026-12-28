@@ -3,7 +3,8 @@
 // Each source is independent: one failing doesn't stop the others.
 import { createHash } from 'node:crypto';
 import { fetchAirspaceFeatures } from './airspace';
-import { cubaLanding, cubaStrikes, inCuba, isCubaEvent } from '../src/lib/cuba';
+import type { Ev, Strike } from '../src/types';
+import { cubaLanding, cubaStrikes, inCuba, isCubaEvent, mergeStrikes } from '../src/lib/cuba';
 import { Transient, db, gemini } from './lib';
 import { CONFLICT_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
 
@@ -92,6 +93,7 @@ async function news() {
     .slice(0, 30);
   const done: string[] = [];
   const attempted = new Set<string>();
+  const savedEvents: Ev[] = [];
   let written = 0;
   try {
     for (let i = 0; i < todo.length; i += 30) {
@@ -110,7 +112,7 @@ async function news() {
         const power = o.power === true;
         const conflict = String(o.conflict ?? '').trim() || (power ? '' : `${country} conflict`);
         const severity = [1, 2, 3].includes(o.severity) ? o.severity : 1;
-        w.set(db.collection('events').doc(id), {
+        const payload = {
           title: it.title,
           summary: String(o.summary ?? ''),
           lat: o.lat,
@@ -119,11 +121,13 @@ async function news() {
           conflict,
           power,
           type: String(o.type ?? 'other'),
-          severity,
+          severity: severity as 1 | 2 | 3,
           source: it.source ?? new URL(it.url).hostname.replace(/^www\./, ''),
           url: it.url,
           ts: it.ts,
-        });
+        };
+        w.set(db.collection('events').doc(id), payload);
+        savedEvents.push({ id, ...payload });
         console.log(`saved: ${conflict || 'power'} | ${country} | sev ${severity} | ${o.lat},${o.lon} | ${it.title.slice(0, 110)}`);
         written++;
       }
@@ -146,7 +150,38 @@ async function news() {
     }
     if (attempted.size || upgraded) await seenRef.set({ v: PROMPT_VERSION, ids: [...seen, ...done].slice(-2000), tries: next });
   }
+  try {
+    await updateStrikes(savedEvents);
+  } catch (e) {
+    console.error('strikes failed:', e);
+  }
   console.log(`news: ${done.length} headlines triaged, ${written} events saved`);
+}
+
+/**
+ * Keep saved strikes frozen for 3 days. On the first run this seeds the list from recent events;
+ * after that, copies of an active strike are ignored and only genuinely new strikes are added.
+ */
+async function updateStrikes(fresh: Ev[]) {
+  const ref = db.doc('strikes/latest');
+  const snap = await ref.get();
+  const now = Date.now();
+  let items: Strike[];
+  let seeded = false;
+  if (snap.exists) {
+    items = (snap.data()?.items ?? []) as Strike[];
+  } else {
+    const recent = await db.collection('events').where('ts', '>', now - 72 * 36e5).orderBy('ts', 'desc').limit(600).get();
+    const stored = recent.docs.map((d) => ({ id: d.id, ...d.data() } as Ev));
+    items = cubaStrikes(stored, now);
+    seeded = true;
+    console.log(`strikes: seeded ${items.length} from ${stored.length} recent events`);
+  }
+  const before = items.filter((s) => s.expiresAt > now).map((s) => `${s.id}:${s.reports}:${s.severity}`).join('|');
+  const next = mergeStrikes(items, fresh, now);
+  const after = next.items.map((s) => `${s.id}:${s.reports}:${s.severity}`).join('|');
+  if (seeded || next.added > 0 || before !== after) await ref.set({ ts: now, items: next.items });
+  console.log(`strikes: ${next.added} new, ${next.items.length} active`);
 }
 
 /** Landing and strike diagnostics for the Cuba tab. */
@@ -161,7 +196,7 @@ function configDiag(rows: any[]) {
   }
   const strikes = cubaStrikes(rows as any, now);
   console.log(`diag strikes: ${strikes.length}`);
-  for (const s of strikes) console.log(`diag strike: ${s.id} | sev ${s.severity} | ${s.reports} reports | latest ${new Date(s.latestTs).toISOString()} | ${s.best.title}`);
+  for (const s of strikes) console.log(`diag strike: ${s.id} | sev ${s.severity} | ${s.reports} reports | first ${new Date(s.firstTs).toISOString()} | expires ${new Date(s.expiresAt).toISOString()} | best type ${s.best.type} | ${s.best.title}`);
 }
 
 /** Manual debug run (`DIAG=true`): print recent stored events so a missing story can be traced. */
@@ -365,7 +400,8 @@ async function markets() {
 async function airspace() {
   const features = await fetchAirspaceFeatures(get);
   await db.doc('airspace/latest').set({ ts: Date.now(), features });
-  console.log(`airspace: ${features.length} areas (${features.filter((f) => f.properties.kind === 'cuba-ban').length} Cuba ban)`);
+  const count = (f: (kind: string) => boolean) => features.filter((x) => f(String(x.properties.kind))).length;
+  console.log(`airspace: ${features.length} areas (${count((k) => k === 'tfr')} TFR, ${count((k) => k.startsWith('sua'))} special use, ${count((k) => k === 'cuba-ban')} Cuba ban)`);
 }
 
 const tasks = { news, acled, vessels, planes, markets, airspace };

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { parseCubaFlightBan, parseTfrDetail } from '../scripts/airspace';
+import { parseCubaFlightBan, parseSuaFeatures, parseTfrDetail } from '../scripts/airspace';
 import { mixByCountry, parseCsv, readPlants } from '../scripts/csv';
 import { POWER_RE, isEnglish, parseBsky, vesselKind } from '../scripts/util';
 import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../src/lib/conflicts';
 import { normCountry } from '../src/lib/countries';
-import { cubaLanding, cubaStrikes } from '../src/lib/cuba';
+import { cubaLanding, cubaStrikes, mergeStrikes } from '../src/lib/cuba';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../src/lib/kinds';
 import { bestEvent, bestPerDot } from '../src/lib/ranking';
 import { tensionIndex, tensionLevel, tensionSeries } from '../src/lib/tension';
@@ -239,26 +239,102 @@ test('Cuba strikes merge copies at one place and split red from yellow', () => {
   ];
   const groups = cubaStrikes(items, now);
   assert.equal(groups.length, 2);
-  assert.equal(groups[0].severity, 3);
-  assert.equal(groups[0].reports, 3);
-  assert.equal(groups[0].best.id, 'e2');
-  assert.equal(groups[1].severity, 2);
-  assert.equal(groups[1].best.id, 'e4');
+  const havanaStrike = groups.find((g) => g.best.id === 'e2')!;
+  const guantanamoStrike = groups.find((g) => g.best.id === 'e4')!;
+  assert.equal(havanaStrike.severity, 3);
+  assert.equal(havanaStrike.reports, 3);
+  assert.equal(guantanamoStrike.severity, 2);
 });
 
-test('the landing banner only flips for an actual landing report', () => {
+test('Cuba strikes stay fixed for 3 days and ignore later copies and false alarms', () => {
+  const t0 = Date.parse('2026-12-28T07:00:00Z');
+  const cuba = { country: 'Cuba', conflict: 'US-Cuba conflict' };
+  const rep = (id: string, title: string, ts: number, severity: 1 | 2 | 3, type = 'airstrike') =>
+    ev(0, 23.1136, -82.3666, ts, { ...cuba, id, title, severity, type });
+  const first = [
+    rep('a', 'US strikes Havana port', t0, 2),
+    rep('b', 'US airstrikes hit Havana shipyard', t0 + 36e5, 3),
+    rep('c', 'Explosions heard in Havana', t0 + 2 * 36e5, 1, 'explosion'),
+  ];
+  const initial = cubaStrikes(first, t0 + 3 * 36e5);
+  assert.equal(initial.length, 1);
+  assert.equal(initial[0].severity, 3);
+  assert.equal(initial[0].reports, 3);
+  assert.equal(initial[0].best.id, 'b');
+  assert.equal(initial[0].expiresAt, t0 + 72 * 36e5);
+
+  // A new copy of the same strike does not change the saved bar.
+  const copy = mergeStrikes(initial, [rep('d', 'Dozens of explosions heard in Havana', t0 + 8 * 36e5, 1, 'explosion')], t0 + 8 * 36e5);
+  assert.equal(copy.added, 0);
+  assert.deepEqual(copy.items, initial);
+
+  // It stays until 72 hours after the first report, then expires.
+  assert.equal(mergeStrikes(initial, [], initial[0].expiresAt - 6e4).items.length, 1);
+  assert.equal(mergeStrikes(initial, [], initial[0].expiresAt + 6e4).items.length, 0);
+
+  // A later, separate strike at the same place gets its own bar.
+  const later = mergeStrikes(initial, [rep('e', 'US launches new strikes on Havana', t0 + 25 * 36e5, 3)], t0 + 25 * 36e5);
+  assert.equal(later.added, 1);
+  assert.equal(later.items.length, 2);
+
+  // Reactions, quotes, plans and general "situation on the ground" stories are not strikes.
+  const bad = [
+    rep('fam', 'U.S. military families living on the naval base at Guantanamo Bay, Cuba, have been told to avoid trips following U.S. strikes in Havana', t0, 2, 'other'),
+    rep('quote', "Cuban President says any attack by the U.S. would be unjustifiable", t0, 3, 'airstrike'),
+    rep('sit', 'US strikes on Cuba: The situation on the ground', t0, 2, 'airstrike'),
+  ];
+  assert.equal(cubaStrikes(bad, t0 + 3 * 36e5).length, 0);
+});
+
+test('the landing banner only flips for an actual ground landing report', () => {
   const now = Date.parse('2026-12-28T18:00:00Z');
   const cuba = { country: 'Cuba', conflict: 'US-Cuba conflict', lat: 23.1136, lon: -82.3666, ts: now };
   const report = (id: string, title: string) => ev(0, 23.1136, -82.3666, now, { ...cuba, id, title });
-  const actual = report('land', 'US Marines land in Cuba, officials say');
   const others = [
     report('no', 'No US landing in Cuba reported'),
     report('plan', 'Pentagon weighs landing in Cuba'),
     report('drill', 'US Marines land in Cuba for drills'),
     report('guant', 'US confirms sea and landing drills near Guantanamo, Cuba'),
+    report('situation', 'US strikes on Cuba: The situation on the ground'),
+    report('situation2', 'US airstrikes on Cuba: what we know about the situation on the ground'),
+    report('quote', 'Cuban president says any US attack would be unjustifiable'),
+    report('could', 'Trump says US troops could land in Cuba'),
+    report('gtmo', 'US troops on the ground at Guantanamo Bay remain on alert'),
+    report('urge', 'A war is not the answer: Trump urged not to invade Cuba'),
+    report('question', 'Did US troops land in Cuba?'),
   ];
-  assert.equal(cubaLanding([...others, actual], now)?.id, 'land');
   assert.equal(cubaLanding(others, now), undefined);
+  for (const [id, title] of [
+    ['land', 'US Marines land in Cuba, officials say'],
+    ['ground', 'US troops are on the ground in Cuba'],
+    ['invasion', 'US launches ground invasion of Cuba'],
+    ['invade', 'US troops invade Cuba'],
+  ]) {
+    assert.equal(cubaLanding([...others, report(id, title)], now)?.id, id, title);
+  }
+});
+
+test('FAA special use airspace merges altitude bands into one area', () => {
+  const gj = {
+    type: 'FeatureCollection',
+    features: [
+      { type: 'Feature', properties: { NAME: 'W-174B', TYPE_CODE: 'W', LOWER_VAL: '0', LOWER_UOM: 'FT', UPPER_VAL: '700', UPPER_UOM: 'FL', TIMESOFUSE: 'INTERMITTENT, 0700 - 2300 EASTERN TIME, DAILY' }, geometry: { type: 'Polygon', coordinates: [[[-82.5, 25.2], [-82.0, 25.2], [-82.0, 25.8], [-82.5, 25.2]]] } },
+      { type: 'Feature', properties: { NAME: 'W-174B', TYPE_CODE: 'W', LOWER_VAL: '18000', LOWER_UOM: 'FT', UPPER_VAL: '70000', UPPER_UOM: 'FT', TIMESOFUSE: 'INTERMITTENT, 0700 - 2300 EASTERN TIME, DAILY' }, geometry: { type: 'Polygon', coordinates: [[[-82.5, 25.2], [-82.0, 25.2], [-82.0, 25.8], [-82.5, 25.2]]] } },
+      { type: 'Feature', properties: { NAME: 'R-2916', TYPE_CODE: 'R', LOWER_VAL: '0', LOWER_UOM: 'FT', UPPER_VAL: '14000', UPPER_UOM: 'FT', TIMESOFUSE: 'CONTINUOUS' }, geometry: { type: 'Polygon', coordinates: [[[-81.51, 24.67], [-81.5, 24.67], [-81.5, 24.73], [-81.51, 24.67]]] } },
+    ],
+  };
+  const fs = parseSuaFeatures(gj);
+  assert.equal(fs.length, 2);
+  const w = fs.find((f) => f.properties.label === 'W-174B')!;
+  assert.equal(w.properties.kind, 'sua-military');
+  assert.equal(w.properties.name, 'Warning area W-174B');
+  assert.match(String(w.properties.detail), /surface–700 ft/);
+  assert.match(String(w.properties.detail), /18,000 ft–70,000 ft/);
+  assert.equal(w.geometry.type, 'Polygon');
+  const r = fs.find((f) => f.properties.label === 'R-2916')!;
+  assert.equal(r.properties.kind, 'sua-restricted');
+  assert.equal(r.properties.name, 'Restricted area R-2916');
+  assert.equal(parseSuaFeatures(null).length, 0);
 });
 
 test('FAA TFR detail XML becomes a map polygon', () => {

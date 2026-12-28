@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import Sheet, { type Sel } from '../components/Sheet';
 import { useData } from '../data';
 import { conflictFor } from '../lib/conflicts';
-import { AMERICAS_BOUNDS, CUBA_HOME_BOUNDS, checkedEt, cubaLanding, cubaStrikes, inAmericas, isCubaEvent } from '../lib/cuba';
+import { AMERICAS_BOUNDS, CUBA_HOME_BOUNDS, checkedEt, cubaLanding, inAmericas, isCubaEvent } from '../lib/cuba';
 import { addIcons } from '../lib/icons';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib/kinds';
 import { usePrefs } from '../lib/prefs';
@@ -28,10 +28,23 @@ const GROUPS: Record<string, string[]> = {
 const DEFAULT_ON = new Set(Object.keys(GROUPS));
 const CLICKABLE = ['cuba-events', 'cuba-planes', 'cuba-vessels', 'cuba-airspace-fill'];
 const sevColor = ['match', ['get', 'severity'], 3, '#ff453a', 2, '#ff9f0a', '#ffd60a'] as never;
-const airspaceColor = ['match', ['get', 'kind'], 'cuba-ban', '#ff453a', '#ffb703'] as never;
+const airspaceColor = ['match', ['get', 'kind'], 'cuba-ban', '#ff453a', 'sua-restricted', '#ff6b6b', 'sua-military', '#4dabf7', '#ffb703'] as never;
 
 const pt = (lon: number, lat: number, properties: object) => ({ type: 'Feature', properties, geometry: { type: 'Point', coordinates: [lon, lat] } });
 const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
+
+/** Small strike logo: an explosion with a missile above it. */
+function StrikeIcon() {
+  return (
+    <span className="strike-icon" aria-hidden="true">
+      <svg viewBox="0 0 20 22" width="16" height="18" focusable="false">
+        <path d="M10 .8c1.4 1.6 2 3.5 1.8 5.6l-.2 2.1H8.4l-.2-2.1C8 4.3 8.6 2.4 10 .8Z" fill="currentColor" />
+        <path d="M8.3 6.2 6.2 8.5l2.2-.4M11.7 6.2l2.1 2.3-2.2-.4" fill="currentColor" />
+        <path d="m10 9.6 1.2 1.8 2-.8-.6 2.1 2.1.7-1.7 1.4.7 2-2.2-.4-.9 2-.9-2-2.2.4.7-2-1.7-1.4 2.1-.7-.6-2.1 2 .8Z" fill="currentColor" />
+      </svg>
+    </span>
+  );
+}
 
 function setup(m: maplibregl.Map) {
   addIcons(m);
@@ -39,13 +52,16 @@ function setup(m: maplibregl.Map) {
   const before = m.getStyle().layers.find((l) => l.type === 'symbol')?.id;
   for (const id of ['cuba-airspace', 'cuba-events', 'cuba-planes', 'cuba-vessels']) m.addSource(id, { type: 'geojson', data: EMPTY as never });
 
-  m.addLayer({ id: 'cuba-airspace-fill', type: 'fill', source: 'cuba-airspace', paint: { 'fill-color': airspaceColor, 'fill-opacity': ['match', ['get', 'kind'], 'cuba-ban', 0.16, 0.1] as never } }, before);
-  m.addLayer({ id: 'cuba-airspace-line', type: 'line', source: 'cuba-airspace', paint: { 'line-color': airspaceColor, 'line-width': 1.5, 'line-opacity': 0.9, 'line-dasharray': [2, 1.6] } }, before);
+  m.addLayer({ id: 'cuba-airspace-fill', type: 'fill', source: 'cuba-airspace', paint: { 'fill-color': airspaceColor, 'fill-opacity': ['match', ['get', 'kind'], 'cuba-ban', 0.18, 'sua-restricted', 0.15, 'sua-military', 0.1, 0.1] as never } }, before);
+  m.addLayer({ id: 'cuba-airspace-line', type: 'line', source: 'cuba-airspace', paint: { 'line-color': airspaceColor, 'line-width': ['match', ['get', 'kind'], 'cuba-ban', 2, 'sua-restricted', 1.6, 1.3] as never, 'line-opacity': 0.9, 'line-dasharray': [2, 1.6] } }, before);
   const font = m.getStyle().layers.map((l) => (l as { layout?: Record<string, unknown> }).layout?.['text-font']).find(Boolean);
   if (font) {
     m.addLayer({
-      id: 'cuba-airspace-labels', type: 'symbol', source: 'cuba-airspace', minzoom: 3.5,
-      layout: { 'text-field': ['get', 'label'], 'text-font': font as never, 'text-size': 10, 'text-offset': [0, 0.4], 'text-optional': true },
+      id: 'cuba-airspace-labels', type: 'symbol', source: 'cuba-airspace', minzoom: 4,
+      layout: {
+        'text-field': ['get', 'label'], 'text-font': font as never, 'text-size': 9.5, 'text-offset': [0, 0.4], 'text-optional': true,
+        'symbol-sort-key': ['match', ['get', 'kind'], 'cuba-ban', 0, 'tfr', 1, 2] as never,
+      },
       paint: { 'text-color': '#fff3cd', 'text-halo-color': 'rgba(0,0,0,.85)', 'text-halo-width': 1.3 },
     }, before);
   }
@@ -74,17 +90,24 @@ function setup(m: maplibregl.Map) {
 }
 
 export default function CubaTab({ active }: { active: boolean }) {
-  const { events, planes, vessels, airspace, zoneStyles } = useData();
+  const { events, planes, vessels, airspace, zoneStyles, strikes: savedStrikes } = useData();
   const { theme } = usePrefs();
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | undefined>(undefined);
   const firstTheme = useRef(true);
   const [vis, setVis] = useState<Record<string, boolean>>(() => Object.fromEntries(Object.keys(GROUPS).map((k) => [k, DEFAULT_ON.has(k)])));
   const [sel, setSel] = useState<Sel | null>(null);
+  const [now, setNow] = useState(() => Date.now());
   const live = useRef({ events, planes, vessels, airspace, theme, vis });
   live.current = { events, planes, vessels, airspace, theme, vis };
 
-  const strikes = useMemo(() => cubaStrikes(events), [events]);
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+
+  // Saved strikes are frozen when first recorded, so they stay the same until their 3-day expiry.
+  const strikes = useMemo(() => savedStrikes.filter((s) => s.expiresAt > now).sort((a, b) => b.firstTs - a.firstTs), [savedStrikes, now]);
   const landing = useMemo(() => cubaLanding(events), [events]);
   const checked = useMemo(() => checkedEt(), [events]);
 
@@ -97,11 +120,11 @@ export default function CubaTab({ active }: { active: boolean }) {
     const m = map.current;
     if (!m || !m.getSource('cuba-events')) return;
     const L = live.current;
-    const now = Date.now();
+    const nowMs = Date.now();
     const set = (id: string, data: unknown) => (m.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(data as never);
 
-    const evs = L.events.filter((e) => now - e.ts < 72 * 36e5 && isCubaEvent(e) && inAmericas(e.lon, e.lat));
-    const dots = bestPerDot(evs, (e) => conflictFor(e)?.id ?? e.conflict, now);
+    const evs = L.events.filter((e) => nowMs - e.ts < 72 * 36e5 && isCubaEvent(e) && inAmericas(e.lon, e.lat));
+    const dots = bestPerDot(evs, (e) => conflictFor(e)?.id ?? e.conflict, nowMs);
     set('cuba-events', fc(dots.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }))));
     set('cuba-planes', fc(L.planes.filter((p) => inAmericas(p.lon, p.lat)).map((p) => pt(p.lon, p.lat, {
       id: p.hex, kind: planeKind(p), trk: p.trk ?? 0, rank: planeRank(p), label: p.flight?.trim() || p.t || p.hex, ty: shortType(p),
@@ -200,9 +223,10 @@ export default function CubaTab({ active }: { active: boolean }) {
                     className={`strike-bar ${s.severity >= 3 ? 'red' : 'yellow'}`}
                     onClick={() => pick({ kind: 'event', e: s.best }, { lon: s.best.lon, lat: s.best.lat, zoom: 7 })}
                   >
+                    <StrikeIcon />
                     <b>{s.severity >= 3 ? 'MAJOR STRIKE' : 'STRIKE'}</b>
                     <span>{s.best.title}</span>
-                    <em>{s.reports > 1 ? `${s.reports} reports · ` : ''}{agoText(s.latestTs)}</em>
+                    <em>{s.reports > 1 ? `${s.reports} reports · ` : ''}{agoText(s.firstTs)}</em>
                   </button>
                 ))}
               </div>
@@ -221,7 +245,7 @@ export default function CubaTab({ active }: { active: boolean }) {
               <input type="checkbox" checked={vis[g]} onChange={() => setVis({ ...vis, [g]: !vis[g] })} /> {g}
             </label>
           ))}
-          <small className="muted">{planes.length} aircraft · {vessels.length} vessels · {airspace.length} airspace notices</small>
+          <small className="muted">{planes.length} aircraft · {vessels.length} vessels · {airspace.length} airspace areas</small>
           <small><a href="https://cubasitrep.com" target="_blank" rel="noreferrer">Layout based on Cuba Sitrep ↗</a></small>
         </details>
         {!sel && <button type="button" className="cuba-news-btn" onClick={() => pick({ kind: 'conflict', id: 'cuba' })}>☰ Cuba headlines</button>}

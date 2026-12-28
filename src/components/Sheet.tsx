@@ -398,17 +398,25 @@ export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, 
     const p = sel.props;
     const start = Number(p.start) || 0, end = Number(p.end) || 0;
     const fmt = (t: number) => `${new Date(t).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: EASTERN_TZ })} ET`;
-    const status = p.active ? 'Active now' : start > Date.now() ? 'Starts later' : 'Ended';
+    const kind = String(p.kind ?? '');
+    const isBan = kind === 'cuba-ban';
+    const isSua = kind.startsWith('sua');
+    const subtitle = isBan
+      ? 'US flight prohibition · Havana FIR'
+      : isSua
+        ? `FAA special use airspace · ${String(p.typeLabel ?? 'Restricted area')}`
+        : `Temporary flight restriction${p.facility ? ` · ${p.facility}` : ''}`;
+    const status = isSua ? 'Scheduled (see times)' : p.active ? 'Active now' : start > Date.now() ? 'Starts later' : 'Ended';
     body = (
       <>
         <h3>{String(p.name ?? 'Airspace restriction')}</h3>
-        <p className="muted">{p.kind === 'cuba-ban' ? 'US flight prohibition · Havana FIR' : `Temporary flight restriction${p.facility ? ` · ${p.facility}` : ''}`}</p>
+        <p className="muted">{subtitle}</p>
         {!!p.detail && <p>{String(p.detail)}</p>}
-        <div className="stat"><span>Status</span><b>{status}</b></div>
-        {start > 0 && <div className="stat"><span>Starts</span><b>{fmt(start)}</b></div>}
-        {end > 0 && <div className="stat"><span>Ends</span><b>{fmt(end)}</b></div>}
+        <div className="stat"><span>{isSua ? 'Active' : 'Status'}</span><b>{status}</b></div>
+        {!isSua && start > 0 && <div className="stat"><span>Starts</span><b>{fmt(start)}</b></div>}
+        {!isSua && end > 0 && <div className="stat"><span>Ends</span><b>{fmt(end)}</b></div>}
         {!!p.notam && <p className="muted">Notice {String(p.notam)}</p>}
-        {!!p.url && <a href={String(p.url)} target="_blank" rel="noreferrer">Official FAA notice ↗</a>}
+        {!!p.url && <a href={String(p.url)} target="_blank" rel="noreferrer">{isSua ? 'Official FAA source ↗' : 'Official FAA notice ↗'}</a>}
       </>
     );
   } else {

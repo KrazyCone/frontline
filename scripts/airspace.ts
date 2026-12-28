@@ -21,6 +21,16 @@ export type TfrItem = {
 const REGION = new Set(['FL', 'PR', 'VI']);
 const TFR_LIST = 'https://tfr.faa.gov/tfrapi/exportTfrList';
 const usRestrictions = 'https://www.faa.gov/air_traffic/publications/us_restrictions';
+// FAA Special Use Airspace (official ADS-B/ArcGIS feed). The Cuba-focused warning and restricted areas
+// are the same airspace complexes shown around Cuba and the Florida Straits on Cuba Sitrep.
+const SUA_QUERY = 'https://services6.arcgis.com/ssFJjBXIUyZDrSYZ/arcgis/rest/services/Special_Use_Airspace/FeatureServer/0/query';
+const SUA_WHERE = "NAME LIKE 'W-174%' OR NAME LIKE 'W-465%' OR NAME LIKE 'R-2914%' OR NAME LIKE 'R-2916%'";
+const SUA_FIELDS = 'NAME,TYPE_CODE,LOWER_VAL,LOWER_UOM,UPPER_VAL,UPPER_UOM,TIMESOFUSE';
+const SUA_URL = 'https://adds-faa.opendata.arcgis.com/datasets/dd0d1b726e504137ab3c41b21835d05b_0/about';
+const SUA_LABELS: Record<string, string> = {
+  R: 'Restricted area', P: 'Prohibited area', W: 'Warning area', MOA: 'Military operations area',
+  A: 'Alert area', D: 'Danger area', NSA: 'National security area',
+};
 
 // Approximate outline of the Havana Flight Information Region (MUFH) for display only.
 // The FAA notice covers the whole FIR; exact boundaries should be read on the official notice.
@@ -133,6 +143,94 @@ export function parseCubaFlightBan(html: string): AirspaceFeature | null {
   };
 }
 
+/** "0" / "700" / "18000" and unit to a short height text. Values under 1,000 marked FL are feet, not flight levels. */
+function fmtAlt(val: unknown, uom: unknown): string {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < 0) return 'unlimited';
+  if (n === 0) return 'surface';
+  if (String(uom ?? '').toUpperCase() === 'FL' && n >= 1000) return `FL${n}`;
+  return `${n.toLocaleString('en-US')} ft`;
+}
+
+/**
+ * Turn FAA Special Use Airspace GeoJSON into map areas. Altitude bands with the same name
+ * (for example W-174B at several heights) become one clickable area.
+ */
+export function parseSuaFeatures(geojson: unknown): AirspaceFeature[] {
+  const raw = (geojson as { features?: unknown[] } | null)?.features;
+  if (!Array.isArray(raw)) return [];
+
+  type Acc = { name: string; type: string; typeLabel: string; kind: string; bands: Set<string>; uses: Set<string>; polygons: Map<string, number[][][]> };
+  const byName = new Map<string, Acc>();
+  for (const item of raw) {
+    const f = item as { properties?: Record<string, unknown>; geometry?: { type?: string; coordinates?: unknown } };
+    const p = f?.properties ?? {};
+    const name = String(p.NAME ?? p.name ?? '').trim();
+    const g = f?.geometry;
+    if (!name || !g) continue;
+    const type = String(p.TYPE_CODE ?? p.type_code ?? '').toUpperCase();
+    const acc = byName.get(name) ?? {
+      name,
+      type,
+      typeLabel: SUA_LABELS[type] ?? 'Special use airspace',
+      kind: type === 'R' || type === 'P' ? 'sua-restricted' : 'sua-military',
+      bands: new Set<string>(),
+      uses: new Set<string>(),
+      polygons: new Map<string, number[][][]>(),
+    };
+    byName.set(name, acc);
+
+    const polygons = g.type === 'Polygon' && Array.isArray(g.coordinates)
+      ? [g.coordinates as number[][][]]
+      : g.type === 'MultiPolygon' && Array.isArray(g.coordinates)
+        ? (g.coordinates as number[][][][])
+        : [];
+    for (const poly of polygons) {
+      const rings = poly
+        .map((ring) => ring.filter((pt) => Array.isArray(pt) && Number.isFinite(Number(pt[0])) && Number.isFinite(Number(pt[1]))).map((pt) => [Number(pt[0]), Number(pt[1])]))
+        .filter((ring) => ring.length >= 3);
+      if (!rings.length) continue;
+      for (const ring of rings) {
+        const a = ring[0], b = ring[ring.length - 1];
+        if (a[0] !== b[0] || a[1] !== b[1]) ring.push([...a]);
+      }
+      const key = JSON.stringify(rings);
+      if (!acc.polygons.has(key)) acc.polygons.set(key, rings);
+    }
+
+    const band = `${fmtAlt(p.LOWER_VAL, p.LOWER_UOM)}–${fmtAlt(p.UPPER_VAL, p.UPPER_UOM)}`;
+    if (band !== 'surface–unlimited') acc.bands.add(band);
+    const use = unescapeHtml(String(p.TIMESOFUSE ?? '')).replace(/%/g, '').replace(/\s+/g, ' ').trim();
+    if (use) acc.uses.add(use);
+  }
+
+  const out: AirspaceFeature[] = [];
+  for (const acc of byName.values()) {
+    const polygons = [...acc.polygons.values()];
+    if (!polygons.length) continue;
+    const bands = [...acc.bands];
+    const uses = [...acc.uses];
+    out.push({
+      type: 'Feature',
+      properties: {
+        id: `sua-${acc.name.replace(/[^A-Za-z0-9]+/g, '-')}`,
+        kind: acc.kind,
+        typeLabel: acc.typeLabel,
+        name: `${acc.typeLabel} ${acc.name}`,
+        label: acc.name,
+        detail: [bands.length ? `Altitude: ${bands.join('; ')}` : '', uses.length ? `Use: ${uses.join(' / ')}` : ''].filter(Boolean).join(' · '),
+        alt: bands.join('; '),
+        schedule: uses.join(' / '),
+        active: true,
+        source: 'FAA special use airspace',
+        url: SUA_URL,
+      },
+      geometry: polygons.length === 1 ? { type: 'Polygon', coordinates: polygons[0] } : { type: 'MultiPolygon', coordinates: polygons },
+    });
+  }
+  return out.sort((a, b) => String(a.properties.label).localeCompare(String(b.properties.label)));
+}
+
 /** Fetch all airspace features. One failing source does not stop the others. */
 export async function fetchAirspaceFeatures(get: (url: string) => Promise<Response>, now = Date.now()): Promise<AirspaceFeature[]> {
   const features: AirspaceFeature[] = [];
@@ -150,6 +248,12 @@ export async function fetchAirspaceFeatures(get: (url: string) => Promise<Respon
     }));
   } catch (e) {
     console.warn('tfr list failed:', (e as Error).message);
+  }
+  try {
+    const url = `${SUA_QUERY}?where=${encodeURIComponent(SUA_WHERE)}&outFields=${encodeURIComponent(SUA_FIELDS)}&outSR=4326&maxAllowableOffset=0.002&f=geojson`;
+    features.push(...parseSuaFeatures(await (await get(url)).json()));
+  } catch (e) {
+    console.warn('FAA special use airspace failed:', (e as Error).message);
   }
   try {
     // faa.gov returns 403 to non-browser user agents, so this one page uses a plain browser-style request.
