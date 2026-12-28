@@ -7,7 +7,7 @@ import { POWER_RE, isEnglish, parseBsky, vesselKind } from '../scripts/util';
 import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../src/lib/conflicts';
 import { normCountry } from '../src/lib/countries';
 import { cubaLanding, cubaStrikes, mergeStrikes } from '../src/lib/cuba';
-import { HORIZONS, RISK_LABEL, describeRegion, horizonLabel, isRiskDue, nextHorizon, normalizeRisk, parseRiskJson, riskLevel, summarizeKeyWest } from '../src/lib/invasion';
+import { HORIZONS, RISK_LABEL, cleanWebItems, describeRegion, horizonLabel, isRiskDue, nextHorizon, normalizeRisk, parseRiskJson, riskLevel, summarizeKeyWest } from '../src/lib/invasion';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../src/lib/kinds';
 import { bestEvent, bestPerDot } from '../src/lib/ranking';
 import { tensionIndex, tensionLevel, tensionSeries } from '../src/lib/tension';
@@ -439,4 +439,19 @@ test('Key West traffic and live regional data reach the AI prompt', () => {
   assert.match(text, /INBOUND toward Key West/);
   assert.match(text, /1 heading toward Key West/);
   assert.match(text, /1 naval/);
+});
+
+test('web search items keep fresh unique links and drop old or broken ones', () => {
+  const now = Date.parse('2026-12-28T19:00:00Z');
+  const items = cleanWebItems([
+    { title: 'Night Stalkers Black Hawks at Key West', url: 'https://example.com/a', ts: now - 3600e3, source: 'ClashReport' },
+    { title: 'Night Stalkers Black Hawks at Key West!', url: 'https://example.com/b', ts: now - 7200e3, source: 'Other' },
+    { title: 'Old story', url: 'https://example.com/old', ts: now - 60 * 36e5, source: 'Old' },
+    { title: 'Bad link', url: 'javascript:alert(1)', ts: now - 60e3, source: 'Bad' },
+    { title: 'Far future', url: 'https://example.com/future', ts: now + 30 * 36e5, source: 'Future' },
+    { title: 'Navy ship spotted off Cuba coast', url: 'https://example.com/c', ts: now - 600e3, source: 'WPBF' },
+  ], now);
+  assert.equal(items.length, 2);
+  assert.equal(items[0].title, 'Navy ship spotted off Cuba coast');
+  assert.equal(items[1].source, 'ClashReport');
 });

@@ -91,6 +91,25 @@ export function parseRiskJson(text: string): unknown | null {
   return null;
 }
 
+export type WebItem = { title: string; url: string; ts: number; source: string };
+
+/** Keep fresh web-search results, drop duplicates and bad links, newest first. */
+export function cleanWebItems(items: WebItem[], now = Date.now(), max = 24): WebItem[] {
+  const cutoff = now - 48 * 36e5;
+  const seen = new Set<string>();
+  const out: WebItem[] = [];
+  for (const it of Array.isArray(items) ? items : []) {
+    if (!it || typeof it.title !== 'string' || typeof it.url !== 'string') continue;
+    const title = it.title.replace(/\s+/g, ' ').trim().slice(0, 180);
+    if (!title || !/^https?:\/\//i.test(it.url)) continue;
+    const key = title.toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    if (!key || seen.has(key) || !Number.isFinite(it.ts) || it.ts < cutoff || it.ts > now + 6 * 36e5) continue;
+    seen.add(key);
+    out.push({ title, url: it.url, ts: it.ts, source: String(it.source || 'web').replace(/\s+/g, ' ').trim().slice(0, 60) });
+  }
+  return out.sort((a, b) => b.ts - a.ts).slice(0, max);
+}
+
 export const KEY_WEST = { lat: 24.556, lon: -81.76 };
 export const HAVANA = { lat: 23.1136, lon: -82.3666 };
 export const RISK_REGION = { south: 18, north: 32, west: -92, east: -72 };

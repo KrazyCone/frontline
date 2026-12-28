@@ -12,9 +12,9 @@ export const db = getFirestore();
 
 export type GeminiSearchResult = { text: string; sources: { title: string; url: string }[]; queries: string[] };
 
-/** Gemini call with Google Search grounding. `schema` also asks for JSON output (Gemini 3 supports both together). */
-export async function geminiSearch(prompt: string, schema?: object): Promise<GeminiSearchResult> {
-  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
+/** Gemini call with Google Search grounding. `schema` also asks for JSON output. `modelOverride` lets the caller retry on an older model. */
+export async function geminiSearch(prompt: string, schema?: object, modelOverride?: string): Promise<GeminiSearchResult> {
+  const model = modelOverride || process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
   const generationConfig: Record<string, unknown> = { temperature: 0.1 };
   if (schema) {
     generationConfig.responseMimeType = 'application/json';
@@ -54,8 +54,13 @@ export async function geminiSearch(prompt: string, schema?: object): Promise<Gem
       }
       return { text, sources: sources.slice(0, 8), queries };
     }
-    if (!TRANSIENT.has(r.status)) throw new Error(`Gemini search ${r.status}: ${(await r.text()).slice(0, 300)}`);
-    if (attempt >= 2) throw new Transient(`Gemini search ${r.status}: busy even after 3 tries, will retry next run`);
+    const status = r.status;
+    const body = (await r.text()).slice(0, 220);
+    const fail = (msg: string) => Object.assign(status === 429 ? new Transient(msg) : new Error(msg), { status });
+    // A free-tier refusal (429) does not get better with retries; the caller can try another model.
+    if (status === 429) throw fail(`Gemini search 429 on ${model}: ${body}`);
+    if (!TRANSIENT.has(status)) throw fail(`Gemini search ${status} on ${model}: ${body}`);
+    if (attempt >= 2) throw fail(`Gemini search ${status} on ${model}: busy even after 3 tries, will retry next run`);
     await new Promise((ok) => setTimeout(ok, 3000 * 2 ** attempt));
   }
 }
