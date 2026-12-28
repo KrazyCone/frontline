@@ -101,7 +101,7 @@ export function parseTfrDetail(xml: string, item: TfrItem, now = Date.now()): Ai
       label,
       detail: [unescapeHtml(String(item.description ?? '')), alt ? `Altitude ${alt}` : '', active ? 'Active now' : start > now ? 'Starts later' : 'Ended'].filter(Boolean).join(' · '),
       notam: `FAA ${item.notam_id}`,
-      facility, state, alt, start: start || undefined, end: end || undefined, active,
+      facility, state, alt, start: start || null, end: end || null, active,
       url: `https://tfr.faa.gov/tfr3/?page=detail_${item.notam_id.replace('/', '_')}`,
     },
     geometry: polygons.length === 1 ? { type: 'Polygon', coordinates: polygons[0] } : { type: 'MultiPolygon', coordinates: polygons },
@@ -152,7 +152,10 @@ export async function fetchAirspaceFeatures(get: (url: string) => Promise<Respon
     console.warn('tfr list failed:', (e as Error).message);
   }
   try {
-    const ban = parseCubaFlightBan(await (await get(usRestrictions)).text());
+    // faa.gov returns 403 to non-browser user agents, so this one page uses a plain browser-style request.
+    const res = await fetch(usRestrictions, { headers: { 'user-agent': 'Mozilla/5.0', accept: 'text/html,application/xhtml+xml' } });
+    if (!res.ok) throw new Error(`${usRestrictions} -> ${res.status}`);
+    const ban = parseCubaFlightBan(await res.text());
     if (ban) features.push(ban);
   } catch (e) {
     console.warn('FAA restrictions page failed:', (e as Error).message);
