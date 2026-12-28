@@ -6,7 +6,7 @@ service cloud.firestore {
     function isAdmin() {
       return request.auth != null
         && request.auth.token.email_verified == true
-        && request.auth.token.email == 'frontline.world.app@gmail.com'; // <- your Google email
+        && request.auth.token.email == 'stonkle21@gmail.com'; // <- admin Google email
     }
 
     // Any signed-in Google user can read everything. To make the app public, use `allow read: if true;`.
