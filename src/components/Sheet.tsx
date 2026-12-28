@@ -239,10 +239,11 @@ function ZonePanel({ z, list, zoneStyles, canEdit, pick, close, embedded = false
           {adminZone ? (
             <p className="muted">Control / territory zone</p>
           ) : (
-            <p className="muted">Area of reported activity: {String(z.count)} reports in the last 72 hours. Updates automatically as new reports arrive and shows where events are happening, not who controls the ground.</p>
+            <p className="muted">{String(z.count)} reports in the last 72 hours · updates automatically</p>
           )}
           {!editing && !!description && <p>{description}</p>}
           {extra.map(([k, v]) => <div key={k} className="stat"><span>{k.replace(/[_-]/g, ' ')}</span><b>{String(v)}</b></div>)}
+          {!adminZone && <TopReport e={bestEvent(list)} pick={pick} />}
         </>
       )}
       {canEdit && (
@@ -287,7 +288,6 @@ function ZonePanel({ z, list, zoneStyles, canEdit, pick, close, embedded = false
           )}
         </div>
       )}
-      {!embedded && !adminZone && <TopReport e={bestEvent(list)} pick={pick} />}
     </>
   );
 }
