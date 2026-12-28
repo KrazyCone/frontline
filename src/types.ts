@@ -20,6 +20,8 @@ export type Vessel = { mmsi: number; name: string; lat: number; lon: number; nav
 export type Quote = { sym: string; label: string; group: string; price: number; pct: number };
 export type Word = { word: string; count: number };
 export type Summary = { ts: number; overall: string; conflicts: { name: string; text: string }[] };
+/** One FAA temporary flight restriction or the Cuba flight ban, stored as a GeoJSON feature. */
+export type AirspaceNotice = Feature;
 export type Zone = { id: string; name: string; color: string; geojson: string; description?: string; opacity?: number };
 /** Admin changes to an automatic activity zone. `key` is a conflict id or a conflict name from the news. */
 export type ZoneStyle = { id: string; key: string; name?: string; color?: string; opacity?: number; minReports?: number };

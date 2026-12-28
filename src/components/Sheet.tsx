@@ -6,7 +6,7 @@ import { sameCountry } from '../lib/countries';
 import { EVENT_LABEL, VESSEL_LABEL, eventKind, vesselKindOf } from '../lib/kinds';
 import { FUEL, accessColor, type Power } from '../lib/power';
 import { bestEvent } from '../lib/ranking';
-import { ago, agoText } from '../lib/time';
+import { EASTERN_TZ, ago, agoText } from '../lib/time';
 import { wikiLookup, type Wiki } from '../lib/wiki';
 import { isZoneColor } from '../lib/zones';
 import type { Ev, Plane, Plant, Vessel, ZoneStyle } from '../types';
@@ -18,6 +18,7 @@ export type Sel =
   | { kind: 'plane'; p: Plane }
   | { kind: 'vessel'; v: Vessel }
   | { kind: 'plant'; p: Plant }
+  | { kind: 'airspace'; props: Record<string, unknown> }
   | { kind: 'zone'; props: Record<string, unknown> };
 
 type Props = {
@@ -391,6 +392,23 @@ export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, 
         <h3><span style={{ color: FUEL[p.f]?.[1] }}>●</span> {p.n}</h3>
         <p className="muted">{FUEL[p.f]?.[0] ?? p.f} power plant · {mw(p.m)} · {p.c}</p>
         <WikiCard q={`${p.n} power station`} />
+      </>
+    );
+  } else if (sel.kind === 'airspace') {
+    const p = sel.props;
+    const start = Number(p.start) || 0, end = Number(p.end) || 0;
+    const fmt = (t: number) => `${new Date(t).toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: EASTERN_TZ })} ET`;
+    const status = p.active ? 'Active now' : start > Date.now() ? 'Starts later' : 'Ended';
+    body = (
+      <>
+        <h3>{String(p.name ?? 'Airspace restriction')}</h3>
+        <p className="muted">{p.kind === 'cuba-ban' ? 'US flight prohibition · Havana FIR' : `Temporary flight restriction${p.facility ? ` · ${p.facility}` : ''}`}</p>
+        {!!p.detail && <p>{String(p.detail)}</p>}
+        <div className="stat"><span>Status</span><b>{status}</b></div>
+        {start > 0 && <div className="stat"><span>Starts</span><b>{fmt(start)}</b></div>}
+        {end > 0 && <div className="stat"><span>Ends</span><b>{fmt(end)}</b></div>}
+        {!!p.notam && <p className="muted">Notice {String(p.notam)}</p>}
+        {!!p.url && <a href={String(p.url)} target="_blank" rel="noreferrer">Official FAA notice ↗</a>}
       </>
     );
   } else {

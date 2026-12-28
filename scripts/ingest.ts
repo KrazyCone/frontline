@@ -2,6 +2,7 @@
 // `news` = RSS/GDELT/Bluesky + ACLED; `tracking` = ships/planes/markets; no argument = all.
 // Each source is independent: one failing doesn't stop the others.
 import { createHash } from 'node:crypto';
+import { fetchAirspaceFeatures } from './airspace';
 import { Transient, db, gemini } from './lib';
 import { CONFLICT_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
 
@@ -344,7 +345,13 @@ async function markets() {
   console.log(`markets: ${items.length}/${SYMBOLS.length} quotes`);
 }
 
-const tasks = { news, acled, vessels, planes, markets };
+async function airspace() {
+  const features = await fetchAirspaceFeatures(get);
+  await db.doc('airspace/latest').set({ ts: Date.now(), features });
+  console.log(`airspace: ${features.length} areas (${features.filter((f) => f.properties.kind === 'cuba-ban').length} Cuba ban)`);
+}
+
+const tasks = { news, acled, vessels, planes, markets, airspace };
 const mode = process.argv[2] ?? 'all';
 if (mode !== 'all' && mode !== 'news' && mode !== 'tracking') {
   console.error('usage: tsx scripts/ingest.ts [all|news|tracking]');
@@ -352,7 +359,7 @@ if (mode !== 'all' && mode !== 'news' && mode !== 'tracking') {
 }
 if (process.env.DIAG === 'true' || process.env.DIAG === '1') await diagnose();
 const selected: (keyof typeof tasks)[] =
-  mode === 'news' ? ['news', 'acled'] : mode === 'tracking' ? ['vessels', 'planes', 'markets'] : ['news', 'acled', 'vessels', 'planes', 'markets'];
+  mode === 'news' ? ['news', 'acled'] : mode === 'tracking' ? ['vessels', 'planes', 'markets', 'airspace'] : ['news', 'acled', 'vessels', 'planes', 'markets', 'airspace'];
 for (const name of selected) {
   try {
     await tasks[name]();

@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { parseCubaFlightBan, parseTfrDetail } from '../scripts/airspace';
 import { mixByCountry, parseCsv, readPlants } from '../scripts/csv';
 import { POWER_RE, isEnglish, parseBsky, vesselKind } from '../scripts/util';
 import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../src/lib/conflicts';
 import { normCountry } from '../src/lib/countries';
+import { cubaLanding, cubaStrikes } from '../src/lib/cuba';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../src/lib/kinds';
 import { bestEvent, bestPerDot } from '../src/lib/ranking';
 import { tensionIndex, tensionLevel, tensionSeries } from '../src/lib/tension';
@@ -220,4 +222,69 @@ test('reports on the same dot keep one best report', () => {
   const port = ev(6, 23.1383, -82.3556, now, { severity: 2, conflict: 'US-Cuba conflict' });
   const kept = bestPerDot([oldMajor, newMajor, freshMinor, otherConflict, farAway, port], key, now);
   assert.deepEqual(kept.map((e) => e.id).sort(), ['e2', 'e4', 'e5', 'e6']);
+});
+
+test('Cuba strikes merge copies at one place and split red from yellow', () => {
+  const now = Date.parse('2026-12-28T18:00:00Z');
+  const cuba = { country: 'Cuba', conflict: 'US-Cuba conflict' };
+  const havana = (n: number, o: Partial<Ev>) => ev(n, 23.1136, -82.3666, now - 2 * 36e5, { ...cuba, type: 'airstrike', ...o });
+  const items = [
+    havana(1, { title: 'US strikes Havana port', severity: 2, ts: now - 6 * 36e5 }),
+    havana(2, { title: 'US airstrike hits Havana shipyard', severity: 3, ts: now - 2 * 36e5 }),
+    havana(3, { title: 'Explosions heard in Havana', type: 'explosion', severity: 1, ts: now - 36e5 }),
+    ev(4, 20.02, -75.83, now - 3 * 36e5, { ...cuba, title: 'Explosion reported near Guantanamo', type: 'explosion', severity: 2 }),
+    ev(5, 21.5, -77.9, now - 4 * 36e5, { ...cuba, title: 'US could strike Cuba, officials say', severity: 3 }),
+    ev(6, 25.76, -80.19, now - 36e5, { conflict: 'US-Cuba conflict', country: 'United States', title: 'Cubans in Miami celebrate US strikes on Cuba', severity: 3 }),
+    havana(7, { title: 'Old strike report', severity: 3, ts: now - 80 * 36e5 }),
+  ];
+  const groups = cubaStrikes(items, now);
+  assert.equal(groups.length, 2);
+  assert.equal(groups[0].severity, 3);
+  assert.equal(groups[0].reports, 3);
+  assert.equal(groups[0].best.id, 'e2');
+  assert.equal(groups[1].severity, 2);
+  assert.equal(groups[1].best.id, 'e4');
+});
+
+test('the landing banner only flips for an actual landing report', () => {
+  const now = Date.parse('2026-12-28T18:00:00Z');
+  const cuba = { country: 'Cuba', conflict: 'US-Cuba conflict', lat: 23.1136, lon: -82.3666, ts: now };
+  const report = (id: string, title: string) => ev(0, 23.1136, -82.3666, now, { ...cuba, id, title });
+  const actual = report('land', 'US Marines land in Cuba, officials say');
+  const others = [
+    report('no', 'No US landing in Cuba reported'),
+    report('plan', 'Pentagon weighs landing in Cuba'),
+    report('drill', 'US Marines land in Cuba for drills'),
+    report('guant', 'US confirms sea and landing drills near Guantanamo, Cuba'),
+  ];
+  assert.equal(cubaLanding([...others, actual], now)?.id, 'land');
+  assert.equal(cubaLanding(others, now), undefined);
+});
+
+test('FAA TFR detail XML becomes a map polygon', () => {
+  const xml = `<XNOTAM-Update><Group><Add><Not><dateEffective>2026-12-28T13:00:00</dateEffective><dateExpire>2026-12-31T09:00:00</dateExpire><AffLocGroup><txtNameCity>MAYPORT</txtNameCity><txtNameUSState>FLORIDA</txtNameUSState></AffLocGroup><codeFacility>ZJX</codeFacility><TfrNot><TFRAreaGroup><abdMergedArea><Avx><geoLat>30.0N</geoLat><geoLong>081.0W</geoLong></Avx><Avx><geoLat>30.1N</geoLat><geoLong>081.0W</geoLong></Avx><Avx><geoLat>30.1N</geoLat><geoLong>080.9W</geoLong></Avx></abdMergedArea></TFRAreaGroup></TfrNot></Not></Add></Group></XNOTAM-Update>`;
+  const now = Date.parse('2026-12-28T14:00:00Z');
+  const f = parseTfrDetail(xml, { notam_id: '6/5169', type: 'SECURITY', description: 'MAYPORT, FL, Monday' }, now);
+  assert.ok(f);
+  assert.equal(f.properties.kind, 'tfr');
+  assert.equal(f.properties.facility, 'ZJX');
+  assert.equal(f.properties.active, true);
+  assert.equal(f.geometry.type, 'Polygon');
+  const ring = f.geometry.coordinates[0];
+  assert.equal(ring.length, 4);
+  assert.deepEqual(ring[0], ring[3]);
+  assert.deepEqual(ring[0], [-81, 30]);
+  const old = parseTfrDetail(xml, { notam_id: '6/5169', type: 'SECURITY' }, Date.parse('2027-01-05T00:00:00Z'));
+  assert.equal(old, null);
+});
+
+test('FAA Cuba flight ban becomes a map polygon', () => {
+  const html = `<ul><li><a href="/air_traffic/publications/us_restrictions/KICZ_NOTAM_A0060_26_MUFH.pdf">KICZ NOTAM A0060/26 - Security - Prohibition Against Certain Flights in the Habana Flight Information Region (MUFH)</a></li></ul>`;
+  const f = parseCubaFlightBan(html);
+  assert.ok(f);
+  assert.equal(f.properties.kind, 'cuba-ban');
+  assert.equal(f.properties.notam, 'KICZ A0060/26');
+  assert.match(String(f.properties.url), /KICZ_NOTAM_A0060_26_MUFH\.pdf$/);
+  assert.equal(f.geometry.type, 'Polygon');
+  assert.equal(parseCubaFlightBan('<p>No notices</p>'), null);
 });

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { EASTERN_TZ, hourId, next5pm, recent5pms } from '../lib/time';
 import type { Summary } from '../types';
+import Markets from './Markets';
 
 // shortcut: slots are computed at mount; an app left open across 5 PM needs a refresh to show the new one.
 export default function SummaryTab() {
@@ -50,6 +51,7 @@ export default function SummaryTab() {
           ))}
         </>
       )}
+      <div className="daily-markets"><Markets /></div>
     </>
   );
 }

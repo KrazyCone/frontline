@@ -4,9 +4,9 @@ import ErrorBoundary from './components/ErrorBoundary';
 import { DataProvider, useData } from './data';
 import { auth, isAdminEmail, provider } from './firebase';
 import { PrefsProvider } from './lib/prefs';
+import CubaTab from './tabs/Cuba';
 import Home from './tabs/Home';
 import MapTab from './tabs/MapTab';
-import Markets from './tabs/Markets';
 import Settings from './tabs/Settings';
 import SummaryTab from './tabs/Summary';
 
@@ -14,7 +14,7 @@ const TABS = [
   ['home', 'Home', '⌂'],
   ['summary', 'Daily', '☰'],
   ['map', 'Map', '◎'],
-  ['markets', 'Markets', '▲'],
+  ['cuba', 'Cuba', '🇨🇺'],
   ['settings', 'Settings', '⚙'],
 ] as const;
 
@@ -58,7 +58,7 @@ function Shell({ user }: { user: User }) {
         <section className="tab" hidden={tab !== 'home'}><Home go={(t) => setTab(t as never)} /></section>
         <section className="tab" hidden={tab !== 'summary'}><SummaryTab /></section>
         <section className="tab map" hidden={tab !== 'map'}><ErrorBoundary label="map"><MapTab active={tab === 'map'} canEdit={isAdminEmail(user.email)} /></ErrorBoundary></section>
-        <section className="tab" hidden={tab !== 'markets'}><Markets /></section>
+        <section className="tab map" hidden={tab !== 'cuba'}><ErrorBoundary label="cuba"><CubaTab active={tab === 'cuba'} /></ErrorBoundary></section>
         <section className="tab" hidden={tab !== 'settings'}><Settings user={user} /></section>
       </main>
       <nav>
