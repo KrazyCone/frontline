@@ -117,13 +117,17 @@ function setup(m: maplibregl.Map) {
 function setLimits(m: maplibregl.Map, globe: boolean) {
   try {
     const c = m.getContainer();
-    m.setMaxBounds(globe ? null : [[-180, -85], [180, 85]]);
+    // Do not use setMaxBounds with a full-world [-180, 180] span: MapLibre 6.16 turns that into infinite zoom
+    // and breaks the flat map. renderWorldCopies is off, so the map already stops at the world edges.
     m.setMinZoom(globe ? 1 : Math.max(1, Math.log2(Math.max(c.clientWidth, c.clientHeight) / 512) || 1));
   } catch (e) { console.warn('map limits:', e); }
 }
 function setView(m: maplibregl.Map, globe: boolean) {
   try { m.setProjection({ type: globe ? 'globe' : 'mercator' }); } catch (e) { console.warn('projection:', e); }
-  try { if (globe) m.setSky({ 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] } as never); } catch { /* sky is cosmetic */ }
+  try {
+    if (globe) m.setSky({ 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] } as never);
+    else m.setSky(undefined as never); // clear the globe atmosphere on the flat map
+  } catch { /* sky is cosmetic */ }
   setLimits(m, globe);
 }
 
