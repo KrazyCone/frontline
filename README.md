@@ -68,66 +68,6 @@ Frontline is an informational tool, not a source of record, and **not for safety
 
 You sign in with Google through Firebase Authentication. Frontline keeps your theme choice in your own browser only. It does not show ads or sell data. The map loads tiles from CARTO, borders from jsDelivr and descriptions from Wikipedia, and place search uses OpenStreetMap's Nominatim, so those services see your IP address like any website you visit.
 
-## Run your own copy
-
-You need a free Google account, a free GitHub account, and about 20 minutes. Node 22 or newer is required for local work.
-
-**1. Firebase** (console.firebase.google.com, stay on the free Spark plan)
-1. Create a project. Build, Authentication: enable the **Google** provider.
-2. Build, Firestore Database: create it (production mode).
-3. Project settings, Your apps: add a **Web app** and copy its config into `.env.local` (see `.env.example`).
-4. Project settings, Service accounts: **Generate new private key**. Keep that file secret and never commit it.
-5. Put **your Google email** in `VITE_ADMIN_EMAIL` (in `.env.local`) and in `firestore.rules`. That account gets the Admin panel in Settings.
-
-**2. Free API keys.** Add each as a GitHub secret under Settings, Secrets and variables, Actions.
-
-| Secret | Where to get it | Notes |
-|---|---|---|
-| `FIREBASE_SERVICE_ACCOUNT` | step 4 above | paste the whole JSON |
-| `GEMINI_API_KEY` | aistudio.google.com/apikey | free tier |
-| `AISSTREAM_KEY` | aisstream.io | optional; without it there are no ships |
-| `ACLED_EMAIL`, `ACLED_PASSWORD` | acleddata.com | optional; the account may need API access approved first |
-
-Google retires Gemini model names from time to time. If the jobs report a "model not found" error, add a repository **variable** (not a secret) named `GEMINI_MODEL` set to a current Flash-Lite model from Google AI Studio.
-
-**3. Push to GitHub and seed the data.** Use a public repo (Actions minutes are unlimited). Commit `package-lock.json`, because the jobs use `npm ci`. Then open the Actions tab and run **ingest**, **tracking** and **summarize** once by hand.
-
-**4. Start the 5-minute timer (free).** GitHub's own schedule can run hours late, so a small Cloudflare Worker starts the jobs on time. The Workers free plan needs no card and allows 100,000 requests a day; this uses about 400.
-
-1. Make a fine-grained GitHub token: GitHub Settings, Developer settings, Personal access tokens, Fine-grained tokens. Give it access to only this repository and the **Actions: Read and write** permission.
-2. Deploy the Worker from `scheduler/` (edit `GITHUB_REPO` there first if this is your own fork):
-   ```bash
-   cd scheduler
-   npx wrangler login
-   npx wrangler deploy
-   npx wrangler secret put GITHUB_TOKEN   # paste the token when asked
-   ```
-   Or use the Cloudflare dashboard: Workers and Pages, Create, Create Worker, paste `scheduler/src/index.js`, deploy, add a secret named `GITHUB_TOKEN`, add the variable `GITHUB_REPO`, and add a Cron Trigger `*/5 * * * *`.
-3. The Worker starts **ingest** every 5 minutes, **tracking** every 15 minutes and **summarize** at the top of every hour. If the token expires, renew it; GitHub's slow backup schedules still run until then.
-
-**5. Build and deploy**
-
-```bash
-npm install
-npm test
-npm run dev        # local app at http://localhost:5173
-npm run build
-npx firebase-tools login
-npx firebase-tools use <your-project-id>
-npx firebase-tools deploy --only hosting,firestore:rules
-```
-
-If you use a custom domain, add it under Authentication, Settings, Authorized domains. To make the app readable without signing in, change `allow read: if request.auth != null;` to `if true;` in `firestore.rules`.
-
-### Keeping it healthy
-
-- A public repo gets free standard GitHub Actions minutes, so 5-minute news runs do not use paid minutes.
-- Firestore's free plan allows 50,000 reads, 20,000 writes and 20,000 deletes a day, plus 10 GiB of outbound traffic a month. The defaults stay inside this: news runs every 5 minutes with at most one Gemini batch, tracking writes three small documents every 15 minutes, and each hourly summary reads up to 250 events. Do not run tracking more often than every 15 minutes or raise the event limits without checking usage in the Firebase console.
-- Gemini's free tier allows about 500 requests a day for Flash-Lite. One news batch per 5-minute run, the hourly summary and occasional aircraft type names stay under that.
-- Events older than 14 days are deleted automatically, and the app reads only the last 3 days, which keeps it inside Firestore's free quota.
-- GitHub pauses scheduled workflows after 60 days without repository activity. The Worker starts runs with `workflow_dispatch`, so it does not depend on those schedules, but they are kept as a backup.
-- If Gemini is briefly overloaded, the jobs retry and then try again on the next run.
-
 ## Project layout
 
 ```
