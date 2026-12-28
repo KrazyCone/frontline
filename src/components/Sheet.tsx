@@ -84,17 +84,21 @@ function TopReport({ e, pick }: { e?: Ev; pick: Props['pick'] }) {
   );
 }
 
-/** The top report for an area, with every headline available in a collapsed list. */
+/** The most important report first, then every other headline from the area below it. */
 function AreaReports({ list, pick }: { list: Ev[]; pick: Props['pick'] }) {
   const all = [...list].sort((a, b) => b.ts - a.ts);
+  const top = bestEvent(all);
+  if (!top) return <p className="muted">No reports in the last 3 days.</p>;
+  const rest = all.filter((e) => e.id !== top.id);
   return (
     <>
-      <TopReport e={bestEvent(all)} pick={pick} />
-      {all.length > 1 && (
-        <details className="all-reports">
-          <summary>All headlines ({all.length})</summary>
-          <EventList list={all} pick={pick} limit={all.length} />
-        </details>
+      <h4 className="sec-title">Most important</h4>
+      <TopReport e={top} pick={pick} />
+      {rest.length > 0 && (
+        <>
+          <h4 className="sec-title sub">More headlines <span>({rest.length})</span></h4>
+          <EventList list={rest} pick={pick} limit={rest.length} />
+        </>
       )}
     </>
   );
@@ -259,7 +263,6 @@ function ZonePanel({ z, list, zoneStyles, canEdit, pick, close, embedded = false
           )}
           {!editing && !!description && <p>{description}</p>}
           {extra.map(([k, v]) => <div key={k} className="stat"><span>{k.replace(/[_-]/g, ' ')}</span><b>{String(v)}</b></div>)}
-          {!adminZone && <AreaReports list={list} pick={pick} />}
         </>
       )}
       {canEdit && (
@@ -304,6 +307,7 @@ function ZonePanel({ z, list, zoneStyles, canEdit, pick, close, embedded = false
           )}
         </div>
       )}
+      {!embedded && !adminZone && <AreaReports list={list} pick={pick} />}
     </>
   );
 }
@@ -342,8 +346,8 @@ export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, 
             list={[]} zoneStyles={zoneStyles} canEdit={canEdit} pick={pick} close={close}
           />
         )}
-        <Tabs names={c ? ['Reports', 'About'] : ['Reports']}>
-          {(t) => t === 'Reports' ? <AreaReports list={list} pick={pick} /> : <WikiCard q={c!.wiki} />}
+        <Tabs names={c ? ['Headlines', 'About'] : ['Headlines']}>
+          {(t) => t === 'Headlines' ? <AreaReports list={list} pick={pick} /> : <WikiCard q={c!.wiki} />}
         </Tabs>
       </>
     );
