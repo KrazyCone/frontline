@@ -475,6 +475,13 @@ test('Cuba stories go to the US reaction city and strikes go on the named Cuban 
   assert.deepEqual([havana?.lat, havana?.lon, havana?.country], [23.1383, -82.3556, 'Cuba']);
   const cubaOnly = place('US strikes Cuba');
   assert.deepEqual([cubaOnly?.lat, cubaOnly?.lon], [23.1383, -82.3556]);
+  const trumpSaysStrike = place('US launches strike against Cuba, Trump says');
+  assert.deepEqual([trumpSaysStrike?.lat, trumpSaysStrike?.lon], [23.1383, -82.3556]);
+  // US political reactions and plans belong in Washington, not on a Cuban port.
+  const democrats = place('House Democrats, who will take control of the chamber, planned an emergency caucus-wide call after US strikes on Cuba');
+  assert.deepEqual([democrats?.lat, democrats?.lon, democrats?.country], [38.9072, -77.0369, 'United States']);
+  const trumpPlan = place('Trump says more strikes on Cuba are possible');
+  assert.deepEqual([trumpPlan?.lat, trumpPlan?.lon, trumpPlan?.country], [38.9072, -77.0369, 'United States']);
   // Miami in the summary alone does not move a strike dot out of Cuba.
   const strikeWithMiami = place('US strikes Cuba', 'Flights from Miami canceled');
   assert.deepEqual([strikeWithMiami?.lat, strikeWithMiami?.lon, strikeWithMiami?.country], [23.1383, -82.3556, 'Cuba']);

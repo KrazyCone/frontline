@@ -114,6 +114,24 @@ const US_PLACE_RE = new RegExp([...US_SPOTS.map((s) => s.name), 'florida', 'new 
 const ATTACK = /\b(?:strikes?|struck|airstrikes?|air strikes?|missile strikes?|missiles?|drone strikes?|bombing|bombed|bombs?|attack(?:s|ed)?|hits?|hit|shelling|shelled|assault|blasts?|explosions?)\b/;
 const CUBA_RE = /\b(?:cuba|cuban|cuba's)\b|havana|la habana|guantanamo|santiago de cuba|cienfuegos|mariel|matanzas|nuevitas|holguin|camaguey/i;
 const ATTACK_TYPE = /air|strike|explosion|shell|missile|drone|bomb/i;
+const US_ACTOR = /(?:\bus\b|\bu\.s\.?(?!\w)|\bunited states\b|\bamerican\b|\bpentagon\b|\btrump\b)/;
+const US_POLITICAL = /\b(?:house democrats?|house republicans?|senate|senators?|congress\w*|lawmakers?|white house|state department|pentagon|trump|biden|rubio|democrats?|republicans?|us officials?|u\.s\. officials?|administration)\b/;
+const POLITICS_REACTION = /\b(?:says?|said|tells?|told|announc\w*|plans?|planned|planning|calls?|called|caucus|emergency|brief\w*|hearing|vote|bill|statement|remarks|address|speech|press|conference|investigat\w*|probe|sanctions?|measures?|response|responds?|weigh\w*|mulls?|consider\w*|asks?|asked|wants?|warn\w*)\b/;
+const WASHINGTON = { lat: 38.9072, lon: -77.0369 };
+const CUBA_TARGET_RE = new RegExp(`\\b(?:${CUBA_SPOTS.map((s) => escape(s.name).replace(/\s+/g, '\\s+')).join('|')})\\b`);
+const DIRECT_ACTION = /\b(?:launches?|launched|conducts?|conducted|carries out|carried out|strikes?|airstrikes?|struck|attacks?|attacked|bombs?|bombed|hits?|hit)\b/;
+const SOFT_BEFORE = /\b(?:says?|said|warns?|warned|threatens?|threatened|urges?|urged|calls?|called|plans?|planned|planning|weighs?|weighing|could|might|may|possible|condemn\w*|slam\w*|blast\w*|criticiz\w*|react\w*|celebrat\w*|rally|protest\w*|gather\w*|asks?|asked|wants?|mulls?|considers?|if|whether)\b/;
+
+/** True when the headline itself announces a US strike action on Cuba (not a reaction or a plan). */
+function strikeActionTitle(title: string): boolean {
+  const m = /^(?:the\s+)?(?:us|u\.s\.?|american|pentagon|trump|white house)\s+(.{1,90})$/.exec(title);
+  if (!m) return false;
+  const rest = m[1];
+  const act = DIRECT_ACTION.exec(rest);
+  if (!act) return false;
+  if (SOFT_BEFORE.test(rest.slice(0, act.index))) return false;
+  return CUBA_TARGET_RE.test(rest.slice(act.index));
+}
 
 function findSpot(text: string, spots: Spot[]): Spot | undefined {
   return spots.find((s) => spotRe(s.name).test(text));
@@ -128,17 +146,22 @@ export function placementFix(e: PlaceInput): PlaceFix | null {
 
   // 1. American Cuban / Cuban American reactions and US-based stories belong in the US city, not Cuba.
   // Decide from the headline, so a strike story that only mentions Miami flights in its summary stays on the port.
-  const usHeadline = US_CUBANS.test(title) || (US_PLACE_RE.test(title) && (REACTION.test(title) || AFFECTED.test(title) || /\bcuban\w*\b/.test(title)));
-  if (usHeadline) {
-    const spot = findSpot(text, US_SPOTS);
-    if (spot) return { lat: spot.lat, lon: spot.lon, country: 'United States' };
-    if (US_STATE_ONLY.test(title) || US_CUBANS.test(title)) return { lat: 25.7617, lon: -80.1918, country: 'United States' };
+  const directStrike = strikeActionTitle(title);
+  if (!directStrike) {
+    const usDiaspora = US_CUBANS.test(title) || (US_PLACE_RE.test(title) && (REACTION.test(title) || AFFECTED.test(title) || /\bcuban\w*\b/.test(title)));
+    const usPolitics = US_POLITICAL.test(title) && (REACTION.test(title) || POLITICS_REACTION.test(title));
+    if (usDiaspora || usPolitics) {
+      const spot = findSpot(text, US_SPOTS);
+      if (spot) return { lat: spot.lat, lon: spot.lon, country: 'United States' };
+      if (US_STATE_ONLY.test(title) || US_CUBANS.test(title)) return { lat: 25.7617, lon: -80.1918, country: 'United States' };
+      if (usPolitics) return { lat: WASHINGTON.lat, lon: WASHINGTON.lon, country: 'United States' };
+    }
   }
 
   // 2. US strikes on Cuba go on the named target (port first), else Havana port.
-  const usActor = /(?:\bus\b|\bu\.s\.?(?!\w)|\bunited states\b|\bamerican\b|\bpentagon\b|\btrump\b)/.test(text);
-  const looksLikeAttack = ATTACK.test(text) || ATTACK_TYPE.test(e.type ?? '');
-  if (usActor && ATTACK.test(text)) {
+  const attackInTitle = ATTACK.test(title);
+  const usActor = US_ACTOR.test(title);
+  if (usActor && attackInTitle) {
     const spot = findSpot(text, CUBA_SPOTS);
     if (!spot) return { lat: 23.1383, lon: -82.3556, country: 'Cuba' };
     if (PORT_WORD.test(text) && spot.port) return { lat: spot.port.lat, lon: spot.port.lon, country: 'Cuba' };
@@ -146,7 +169,7 @@ export function placementFix(e: PlaceInput): PlaceFix | null {
     const target = spot.port ?? spot;
     return { lat: target.lat, lon: target.lon, country: 'Cuba' };
   }
-  if (looksLikeAttack && ATTACK.test(text)) {
+  if (attackInTitle || ATTACK_TYPE.test(e.type ?? '')) {
     const spot = findSpot(text, CUBA_SPOTS);
     if (spot) {
       const target = !NOT_PORT_TARGET.test(text) && spot.port ? spot.port : spot;
