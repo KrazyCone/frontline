@@ -30,6 +30,9 @@ const GDELT =
   '&mode=artlist&maxrecords=60&format=json&timespan=2h';
 // Headlines with these words go through Gemini first, so a breaking major strike is not stuck behind feature stories.
 const MAJOR_STORY_RE = /\b(strikes?|airstrikes?|invasion|invades?|declares? war|major (?:attack|strike|escalation|offensive)|military (?:strike|attack|operation)|explosions?|killed|mass casualties|ceasefire)\b/i;
+// Bump when the triage prompt changes. The next run then re-checks current feed items once,
+// so a major story missed by an older prompt still reaches the map.
+const PROMPT_VERSION = 2;
 
 const get = async (u: string) => {
   const r = await fetch(u, { headers: { 'user-agent': 'Frontline/1.0 (news aggregator)' } });
@@ -67,10 +70,13 @@ async function news() {
   });
 
   // One small doc remembers recent ids so we don't re-bill Gemini or re-read Firestore for old headlines.
+  // A new PROMPT_VERSION ignores the old list once, so missed headlines get a second look.
   const seenRef = db.doc('meta/seen');
   const seenDoc = (await seenRef.get()).data();
-  const seen = new Set<string>((seenDoc?.ids ?? []) as string[]);
-  const tries: Record<string, number> = { ...(seenDoc?.tries ?? {}) };
+  const upgraded = Number(seenDoc?.v ?? 0) !== PROMPT_VERSION;
+  if (upgraded) console.log(`seen list: re-checking current headlines (prompt v${PROMPT_VERSION})`);
+  const seen = new Set<string>(upgraded ? [] : ((seenDoc?.ids ?? []) as string[]));
+  const tries: Record<string, number> = upgraded ? {} : { ...(seenDoc?.tries ?? {}) };
   const fresh = new Map<string, Item>();
   for (const it of items) {
     if (!isEnglish(it.title) || (!CONFLICT_RE.test(it.title) && !POWER_RE.test(it.title))) continue;
@@ -101,6 +107,7 @@ async function news() {
         const country = String(o.country).trim();
         const power = o.power === true;
         const conflict = String(o.conflict ?? '').trim() || (power ? '' : `${country} conflict`);
+        const severity = [1, 2, 3].includes(o.severity) ? o.severity : 1;
         w.set(db.collection('events').doc(id), {
           title: it.title,
           summary: String(o.summary ?? ''),
@@ -110,11 +117,12 @@ async function news() {
           conflict,
           power,
           type: String(o.type ?? 'other'),
-          severity: [1, 2, 3].includes(o.severity) ? o.severity : 1,
+          severity,
           source: it.source ?? new URL(it.url).hostname.replace(/^www\./, ''),
           url: it.url,
           ts: it.ts,
         });
+        console.log(`saved: ${conflict || 'power'} | ${country} | sev ${severity} | ${o.lat},${o.lon} | ${it.title.slice(0, 110)}`);
         written++;
       }
       await w.commit();
@@ -122,23 +130,37 @@ async function news() {
       done.push(...batch.filter((_, n) => handled.has(n)).map(([id]) => id));
     }
   } finally {
-    if (attempted.size) {
-      const next = { ...tries };
-      for (const id of attempted) {
-        if (done.includes(id)) delete next[id];
-        else next[id] = (next[id] ?? 0) + 1;
-      }
-      // After two skipped answers, mark the headline seen so one bad batch cannot block the queue.
-      for (const [id, n] of Object.entries(next)) {
-        if (n >= 2) {
-          done.push(id);
-          delete next[id];
-        }
-      }
-      await seenRef.set({ ids: [...seen, ...done].slice(-2000), tries: next });
+    const next = { ...tries };
+    for (const id of attempted) {
+      if (done.includes(id)) delete next[id];
+      else next[id] = (next[id] ?? 0) + 1;
     }
+    // After two skipped answers, mark the headline seen so one bad batch cannot block the queue.
+    for (const [id, n] of Object.entries(next)) {
+      if (n >= 2) {
+        done.push(id);
+        delete next[id];
+      }
+    }
+    if (attempted.size || upgraded) await seenRef.set({ v: PROMPT_VERSION, ids: [...seen, ...done].slice(-2000), tries: next });
   }
   console.log(`news: ${done.length} headlines triaged, ${written} events saved`);
+}
+
+/** Manual debug run (`DIAG=true`): print recent stored events so a missing story can be traced. */
+async function diagnose() {
+  try {
+    const snap = await db.collection('events').where('ts', '>', Date.now() - 2 * 864e5).orderBy('ts', 'desc').limit(150).get();
+    console.log(`diag: ${snap.size} events in last 48h`);
+    for (const d of snap.docs) {
+      const e = d.data();
+      console.log(`diag: ${new Date(e.ts).toISOString()} | ${e.conflict} | ${e.country} | sev ${e.severity} | ${e.lat},${e.lon} | ${String(e.title).slice(0, 100)}`);
+    }
+    const seen = (await db.doc('meta/seen').get()).data();
+    console.log(`diag: seen v=${seen?.v ?? 1}, ids=${seen?.ids?.length ?? 0}, tries=${Object.keys(seen?.tries ?? {}).length}`);
+  } catch (e) {
+    console.error('diag failed:', e);
+  }
 }
 
 async function acled() {
@@ -318,6 +340,7 @@ if (mode !== 'all' && mode !== 'news' && mode !== 'tracking') {
   console.error('usage: tsx scripts/ingest.ts [all|news|tracking]');
   process.exit(2);
 }
+if (process.env.DIAG === 'true' || process.env.DIAG === '1') await diagnose();
 const selected: (keyof typeof tasks)[] =
   mode === 'news' ? ['news', 'acled'] : mode === 'tracking' ? ['vessels', 'planes', 'markets'] : ['news', 'acled', 'vessels', 'planes', 'markets'];
 for (const name of selected) {

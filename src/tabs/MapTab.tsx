@@ -247,10 +247,10 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
     hotMarkers.current.forEach((h) => h.remove());
     hotMarkers.current = [];
     const { byId, other } = conflictStats(live.current.events.filter((e) => Date.now() - e.ts < live.current.win * 36e5));
-    const add = (name: string, lon: number, lat: number, day: number, s: Sel, zoom: number) => {
+    const add = (name: string, lon: number, lat: number, day: number, major: number, s: Sel, zoom: number) => {
       const lvl: Level = levelOf(day);
       const el = document.createElement('button');
-      el.className = `hot ${lvl}`;
+      el.className = `hot ${lvl}${major > 0 ? ' major' : ''}`;
       el.innerHTML = `<i></i><span class="lb">${name.replace(/[<>&]/g, '')}</span>`;
       el.onclick = () => pick(s, { lon, lat, zoom });
       const mk = new maplibregl.Marker({ element: el }).setLngLat([lon, lat]).addTo(m);
@@ -258,12 +258,15 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
       hotMarkers.current.push(mk);
     };
     const labelFor = (key: string, fallback: string) => live.current.zoneStyles.find((s) => s.key === key)?.name?.trim() || fallback;
-    for (const c of CONFLICTS) add(labelFor(c.id, c.name), c.lon, c.lat, byId.get(c.id)!.day, { kind: 'conflict', id: c.id }, c.zoom);
+    for (const c of CONFLICTS) {
+      const st = byId.get(c.id)!;
+      add(labelFor(c.id, c.name), c.lon, c.lat, st.day, st.major, { kind: 'conflict', id: c.id }, c.zoom);
+    }
     for (const [name, st] of other) {
       const evs = live.current.events.filter((e) => e.conflict === name);
       if (!evs.length) continue;
       const lat = evs.reduce((a, e) => a + e.lat, 0) / evs.length, lon = evs.reduce((a, e) => a + e.lon, 0) / evs.length;
-      add(labelFor(name, name), lon, lat, st.day, { kind: 'conflict', id: name, other: name }, 5);
+      add(labelFor(name, name), lon, lat, st.day, st.major, { kind: 'conflict', id: name, other: name }, 5);
     }
   };
 

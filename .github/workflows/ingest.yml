@@ -5,6 +5,11 @@ name: ingest
 on:
   schedule: [{ cron: '17 */6 * * *' }]
   workflow_dispatch:
+    inputs:
+      diag:
+        description: 'Log recent stored events (debug)'
+        type: boolean
+        default: false
 concurrency: ingest
 jobs:
   run:
@@ -22,3 +27,4 @@ jobs:
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
           ACLED_EMAIL: ${{ secrets.ACLED_EMAIL }}
           ACLED_PASSWORD: ${{ secrets.ACLED_PASSWORD }}
+          DIAG: ${{ inputs.diag }}

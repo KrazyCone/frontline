@@ -86,8 +86,8 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
 .cl.pl { background: #0a84c6; } .cl.sh { background: #5e5ce6; }
 .hot { display: flex; align-items: center; gap: 5px; background: none; border: 0; padding: 0; color: #fff; text-shadow: 0 1px 3px #000, 0 0 6px #000; font-size: 11px; font-weight: 600; cursor: pointer; }
 .hot i { width: 9px; height: 9px; border-radius: 50%; background: #8b949e; border: 1.5px solid #fff; flex: none; }
-.hot.active i { background: var(--warn); } .hot.high i { background: var(--accent); box-shadow: 0 0 0 4px rgba(255,69,58,.3); animation: ping 1.8s infinite; }
-.hot .lb { display: none; white-space: nowrap; } .zin .hot .lb, .hot.high .lb { display: inline; }
+.hot.active i { background: var(--warn); } .hot.high i, .hot.major i { background: var(--accent); box-shadow: 0 0 0 4px rgba(255,69,58,.3); animation: ping 1.8s infinite; }
+.hot .lb { display: none; white-space: nowrap; } .zin .hot .lb, .hot.high .lb, .hot.major .lb { display: inline; }
 :root[data-theme='light'] .hot { color: #14181d; text-shadow: 0 0 3px #fff, 0 0 6px #fff; }
 @keyframes ping { 70% { box-shadow: 0 0 0 10px rgba(255,69,58,0); } 100% { box-shadow: 0 0 0 0 rgba(255,69,58,0); } }
 
