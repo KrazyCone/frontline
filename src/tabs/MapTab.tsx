@@ -107,7 +107,7 @@ function setup(m: maplibregl.Map) {
   m.addLayer({ id: 'focus', type: 'circle', source: 'focus', paint: { 'circle-radius': 20, 'circle-color': 'rgba(255,255,255,0)', 'circle-stroke-width': 2.5, 'circle-stroke-color': '#fff' } });
   m.addLayer({
     id: 'events', type: 'symbol', source: 'events', filter: unclustered as never,
-    layout: { 'icon-image': ['concat', 'ev-', ['get', 'kind'], '-', ['to-string', ['get', 'severity']]], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': size, 'symbol-sort-key': ['get', 'severity'] },
+    layout: { 'icon-image': ['concat', 'ev-', ['get', 'kind'], '-', ['to-string', ['get', 'severity']]], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-size': size, 'symbol-sort-key': ['get', 'rank'] },
   });
 }
 
@@ -208,7 +208,7 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
     const evs = L.events.filter((e) => now - e.ts < L.win * 36e5);
     const set = (id: string, data: unknown) => (m.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(data as never);
     const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
-    const evFeatures = evs.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power) }));
+    const evFeatures = evs.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }));
     set('events', fc(evFeatures));
     set('evraw', fc(evFeatures)); // unclustered copy for the heatmap
     set('pulse', fc(evs.filter((e) => e.severity === 3 && now - e.ts < 6 * 36e5).map((e) => pt(e.lon, e.lat, {}))));
@@ -298,12 +298,20 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
     });
     m.on('click', (e: maplibregl.MapMouseEvent) => {
       const L = live.current;
-      const q = (layers: string[]) => m.queryRenderedFeatures(e.point, { layers: layers.filter((l) => m.getLayer(l)) })[0];
+      const qa = (layers: string[]) => m.queryRenderedFeatures(e.point, { layers: layers.filter((l) => m.getLayer(l)) });
+      const q = (layers: string[]) => qa(layers)[0];
       const hit = q(CLICKABLE);
       if (hit) {
         const p = hit.properties as Record<string, string | number>;
         const id = String(p.id);
-        if (hit.layer.id === 'events') { const x = L.events.find((v) => v.id === id); if (x) return pick({ kind: 'event', e: x }); }
+        if (hit.layer.id === 'events') {
+          // Many reports sit on the same city point. Open the newest one (then the most severe), not a random old one.
+          const eventsHere = qa(['events'])
+            .map((f) => L.events.find((v) => v.id === String((f.properties as Record<string, unknown>).id)))
+            .filter((v): v is Ev => !!v)
+            .sort((a, b) => b.ts - a.ts || b.severity - a.severity);
+          if (eventsHere[0]) return pick({ kind: 'event', e: eventsHere[0] });
+        }
         if (hit.layer.id === 'planes') { const x = L.planes.find((v) => v.hex === id); if (x) return pick({ kind: 'plane', p: x }); }
         if (hit.layer.id === 'vessels') { const x = L.vessels.find((v) => String(v.mmsi) === id); if (x) return pick({ kind: 'vessel', v: x }); }
         if (hit.layer.id.startsWith('plants')) {
