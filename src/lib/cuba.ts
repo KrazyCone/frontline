@@ -1,6 +1,6 @@
 import type { Ev, Strike } from '../types';
 import { conflictFor } from './conflicts';
-import { bestEvent } from './ranking';
+import { bestEvent, bestPerDot } from './ranking';
 
 /** Rough box around the Cuban island and its keys. Used for map dots and for Cuba-only strike reports. */
 export const CUBA_BBOX = { south: 19.4, north: 23.7, west: -85.6, east: -73.4 };
@@ -8,8 +8,32 @@ export const CUBA_BBOX = { south: 19.4, north: 23.7, west: -85.6, east: -73.4 };
 export const AMERICAS_BOUNDS: [[number, number], [number, number]] = [[-170, -58], [-28, 72]];
 /** Opening view: Florida, the Gulf, the Caribbean and Cuba. */
 export const CUBA_HOME_BOUNDS: [[number, number], [number, number]] = [[-88.5, 18.8], [-73.2, 31.6]];
-/** A strike stays in the ticker for this long after it was first reported. */
+/** Default time a news dot and its headline stay before they expire. The admin can change it in Settings. */
 export const STRIKE_HOURS = 72;
+export const MIN_EXPIRY_HOURS = 1;
+/** Events are deleted after 14 days, so dots cannot stay longer than that. */
+export const MAX_EXPIRY_HOURS = 336;
+
+/** Clamp an expiry setting to whole hours. Bad or missing values fall back to 3 days. */
+export function normalizeExpiryHours(v: unknown, fallback = STRIKE_HOURS): number {
+  if (v === null || v === undefined || v === '') return fallback;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(MIN_EXPIRY_HOURS, Math.min(MAX_EXPIRY_HOURS, Math.round(n)));
+}
+
+/** "3 days", "12 hours", "1 day" for an expiry setting in hours. */
+export function expiryLabel(hours: number): string {
+  const h = normalizeExpiryHours(hours);
+  if (h % 24 === 0) {
+    const d = h / 24;
+    return `${d} day${d === 1 ? '' : 's'}`;
+  }
+  return `${h} hour${h === 1 ? '' : 's'}`;
+}
+
+/** When a saved strike expires with the current expiry setting. */
+export const strikeExpiry = (s: Pick<Strike, 'firstTs'>, hours = STRIKE_HOURS) => s.firstTs + normalizeExpiryHours(hours) * 36e5;
 
 export const inCuba = (p: { lat: number; lon: number }) =>
   p.lat >= CUBA_BBOX.south && p.lat <= CUBA_BBOX.north && p.lon >= CUBA_BBOX.west && p.lon <= CUBA_BBOX.east;
@@ -45,13 +69,12 @@ export function isCubaStrike(e: StrikeInput, now = Date.now(), hours = STRIKE_HO
 }
 
 const cellOf = (e: Pick<Ev, 'lat' | 'lon'>) => `${Math.round(e.lat * 10)}|${Math.round(e.lon * 10)}`;
-const REPEAT_WINDOW_HOURS = 24;
 
-/** Group attack reports at one place into separate strikes. A new group starts 24 hours after the first report. */
-function strikeGroups(events: Ev[], now = Date.now()): Ev[][] {
+/** Group attack reports at one place into one strike for the whole expiry window. */
+function strikeGroups(events: Ev[], now = Date.now(), hours = STRIKE_HOURS): Ev[][] {
   const byCell = new Map<string, Ev[]>();
   for (const e of events) {
-    if (!isCubaStrike(e, now)) continue;
+    if (!isCubaStrike(e, now, hours)) continue;
     const key = cellOf(e);
     const list = byCell.get(key);
     if (list) list.push(e);
@@ -60,23 +83,13 @@ function strikeGroups(events: Ev[], now = Date.now()): Ev[][] {
   const out: Ev[][] = [];
   for (const list of byCell.values()) {
     list.sort((a, b) => a.ts - b.ts);
-    let cur: Ev[] = [];
-    let start = 0;
-    for (const e of list) {
-      if (cur.length && e.ts - start > REPEAT_WINDOW_HOURS * 36e5) {
-        out.push(cur);
-        cur = [];
-      }
-      if (!cur.length) start = e.ts;
-      cur.push(e);
-    }
-    if (cur.length) out.push(cur);
+    out.push(list);
   }
   return out;
 }
 
 /** Freeze one strike from the reports known when it is first recorded. */
-export function strikeFromReports(list: Ev[], _now = Date.now()): Strike {
+export function strikeFromReports(list: Ev[], _now = Date.now(), hours = STRIKE_HOURS): Strike {
   const severity = Math.max(...list.map((e) => e.severity)) as 1 | 2 | 3;
   // Anchor the bar to the first report with the strike's top importance, so the wording stays stable.
   const strong = list.filter((e) => e.severity === severity).sort((a, b) => a.ts - b.ts);
@@ -90,7 +103,7 @@ export function strikeFromReports(list: Ev[], _now = Date.now()): Strike {
     best,
     reports: list.length,
     firstTs,
-    expiresAt: firstTs + STRIKE_HOURS * 36e5,
+    expiresAt: firstTs + normalizeExpiryHours(hours) * 36e5,
   };
 }
 
@@ -100,29 +113,63 @@ export function strikeFromReports(list: Ev[], _now = Date.now()): Strike {
  */
 export function cubaStrikes(events: Ev[], now = Date.now(), hours = STRIKE_HOURS): Strike[] {
   const windowed = events.filter((e) => now - e.ts <= hours * 36e5);
-  return strikeGroups(windowed, now)
-    .map((list) => strikeFromReports(list, now))
+  return strikeGroups(windowed, now, hours)
+    .map((list) => strikeFromReports(list, now, hours))
     .filter((s) => s.expiresAt > now)
     .sort((a, b) => b.firstTs - a.firstTs);
 }
 
+const kmBetween = (a: { lat: number; lon: number }, b: { lat: number; lon: number }) => {
+  const rad = (d: number) => (d * Math.PI) / 180;
+  const dLat = rad(b.lat - a.lat), dLon = rad(b.lon - a.lon);
+  const x = Math.sin(dLat / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(dLon / 2) ** 2;
+  return 6371 * 2 * Math.asin(Math.min(1, Math.sqrt(x)));
+};
+
+const samePlaceAsStrike = (s: Strike, p: { lat: number; lon: number }) => cellOf(p) === s.cell || kmBetween(p, s.best) <= 15;
+
 /**
  * Add genuinely new strikes to the saved list and keep existing ones exactly as they were.
- * Copies of a strike already in the list (same place, first 24 hours) are ignored.
+ * More reports at the same place are ignored for the frozen bar and dot (they stay in events for the conflict list).
+ * Changing the expiry setting updates when every kept strike expires.
  */
-export function mergeStrikes(existing: Strike[], fresh: Ev[], now = Date.now()): { items: Strike[]; added: number } {
-  const items = existing.filter((s) => s.expiresAt > now);
+export function mergeStrikes(existing: Strike[], fresh: Ev[], now = Date.now(), hours = STRIKE_HOURS): { items: Strike[]; added: number } {
+  const keepMs = normalizeExpiryHours(hours) * 36e5;
+  const items = existing
+    .filter((s) => s.firstTs + keepMs > now)
+    .map((s) => (s.expiresAt === s.firstTs + keepMs ? s : { ...s, expiresAt: s.firstTs + keepMs }));
   let added = 0;
-  for (const list of strikeGroups(fresh, now)) {
-    const cell = cellOf(list[0]);
-    const first = Math.min(...list.map((e) => e.ts));
-    const copy = items.some((s) => s.cell === cell && Math.abs(first - s.firstTs) <= REPEAT_WINDOW_HOURS * 36e5);
+  for (const list of strikeGroups(fresh, now, hours)) {
+    const place = list[0];
+    const copy = items.some((s) => samePlaceAsStrike(s, place));
     if (copy) continue;
-    items.push(strikeFromReports(list, now));
+    items.push(strikeFromReports(list, now, hours));
     added++;
   }
   items.sort((a, b) => b.firstTs - a.firstTs);
   return { items, added };
+}
+
+/** True when an event is another report of a saved strike at the same place while the strike is active. */
+export function strikeCaptures(s: Strike, e: Pick<Ev, 'lat' | 'lon' | 'ts' | 'title' | 'type' | 'country' | 'conflict' | 'power' | 'severity'>, now = Date.now(), hours = STRIKE_HOURS): boolean {
+  if (strikeExpiry(s, hours) <= now) return false;
+  if (!samePlaceAsStrike(s, e)) return false;
+  return isCubaStrike(e as Ev, now, hours);
+}
+
+/**
+ * Map dots with frozen strike headlines. Already saved strikes always show their first frozen report
+ * (never replaced by newer reports); those newer reports stay in events and show in the conflict list.
+ */
+export function dotsWithFrozenStrikes(events: Ev[], strikes: Strike[], conflictKey: (e: Ev) => string, now = Date.now(), hours = STRIKE_HOURS): Ev[] {
+  const keepMs = normalizeExpiryHours(hours) * 36e5;
+  const active = strikes.filter((s) => strikeExpiry(s, hours) > now);
+  const frozen = active.map((s) => s.best);
+  const live = events.filter((e) => now - e.ts < keepMs && !active.some((s) => strikeCaptures(s, e, now, hours)));
+  const dotKey = (e: Ev) => `${conflictKey(e)}|${Math.round(e.lat * 100)}|${Math.round(e.lon * 100)}`;
+  const frozenKeys = new Set(frozen.map(dotKey));
+  const regular = bestPerDot(live, conflictKey, now).filter((e) => !frozenKeys.has(dotKey(e)));
+  return [...regular, ...frozen];
 }
 
 // A real landing report names US ground troops (not just "US") and says they are on Cuban soil or landing there.

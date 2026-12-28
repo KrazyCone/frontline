@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Sheet, { type Sel } from '../components/Sheet';
 import { useData } from '../data';
 import { CONFLICTS, colorFor, conflictFor, conflictStats, levelOf, type Level } from '../lib/conflicts';
+import { dotsWithFrozenStrikes, expiryLabel } from '../lib/cuba';
 import { PLANE, addIcons } from '../lib/icons';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib/kinds';
 import { FUEL, accessColor, loadPower, type Power } from '../lib/power';
@@ -127,7 +128,7 @@ function setView(m: maplibregl.Map, globe: boolean) {
 }
 
 export default function MapTab({ active, canEdit = false }: { active: boolean; canEdit?: boolean }) {
-  const { events, vessels, zones, planes, zoneStyles } = useData();
+  const { events, vessels, zones, planes, zoneStyles, strikes, expiryHours } = useData();
   const { theme } = usePrefs();
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | undefined>(undefined);
@@ -137,7 +138,9 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
   const [vis, setVis] = useState<Record<string, boolean>>(() => Object.fromEntries(Object.keys(GROUPS).map((k) => [k, DEFAULT_ON.has(k)])));
   const [sel, setSel] = useState<Sel | null>(null);
   const [globe, setGlobe] = useState(readGlobe);
-  const [win, setWin] = useState(72); // hours of events to show
+  const [win, setWin] = useState(0); // hours of events to show; 0 means the expiry setting
+  const winOptions = useMemo(() => [...new Set([Math.min(24, expiryHours), expiryHours])].sort((a, b) => a - b), [expiryHours]);
+  const winH = win && winOptions.includes(win) ? win : expiryHours;
   const [panel, setPanel] = useState(false);
   const [power, setPower] = useState<Power | null>(null);
   const [q, setQ] = useState('');
@@ -145,10 +148,10 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState<Ev | null>(null);
   // Map callbacks outlive renders, so they read the latest values from here.
-  const live = useRef({ events, vessels, zones, planes, zoneStyles, vis, win, power, globe });
-  live.current = { events, vessels, zones, planes, zoneStyles, vis, win, power, globe };
+  const live = useRef({ events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe });
+  live.current = { events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe };
 
-  const inWindow = useMemo(() => events.filter((e) => Date.now() - e.ts < win * 36e5), [events, win]);
+  const inWindow = useMemo(() => events.filter((e) => Date.now() - e.ts < winH * 36e5), [events, winH]);
   const stats = useMemo(() => conflictStats(inWindow), [inWindow]);
 
   const pick = (s: Sel | null, fly?: { lon: number; lat: number; zoom: number }) => {
@@ -210,7 +213,8 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
     const set = (id: string, data: unknown) => (m.getSource(id) as maplibregl.GeoJSONSource | undefined)?.setData(data as never);
     const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
     // One marker per dot: the most important and up-to-date report for that place.
-    const dots = bestPerDot(evs, (e) => conflictFor(e)?.id ?? e.conflict, now);
+    // Saved Cuba strikes stay frozen with their first headline until they expire.
+    const dots = dotsWithFrozenStrikes(evs, L.strikes, (e) => conflictFor(e)?.id ?? e.conflict, now, L.expiryHours);
     const evFeatures = dots.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }));
     set('events', fc(evFeatures));
     set('evraw', fc(evFeatures)); // unclustered copy for the heatmap
@@ -309,8 +313,9 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
         const id = String(p.id);
         if (hit.layer.id === 'events') {
           // If two dots of different conflicts overlap, open the best combined important/fresh report.
+          const byId = (eventId: string) => L.events.find((v) => v.id === eventId) ?? L.strikes.find((s) => s.best.id === eventId)?.best;
           const eventsHere = qa(['events'])
-            .map((f) => L.events.find((v) => v.id === String((f.properties as Record<string, unknown>).id)))
+            .map((f) => byId(String((f.properties as Record<string, unknown>).id)))
             .filter((v): v is Ev => !!v);
           const best = bestEvent(eventsHere);
           if (best) return pick({ kind: 'event', e: best });
@@ -337,7 +342,7 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
     if (firstTheme.current) { firstTheme.current = false; return; }
     map.current?.setStyle(STYLES[theme], { diff: false }); // full reload so 'style.load' re-adds our layers
   }, [theme]);
-  useEffect(push, [events, vessels, zones, planes, zoneStyles, win, power]);
+  useEffect(push, [events, vessels, zones, planes, zoneStyles, winH, power, strikes, expiryHours]);
   useEffect(applyVis, [vis]);
   useEffect(() => {
     const m = map.current;
@@ -449,7 +454,7 @@ export default function MapTab({ active, canEdit = false }: { active: boolean; c
         </form>
         <button className={panel ? 'on' : ''} onClick={() => setPanel(!panel)}>☰ Conflicts <b>{list.filter((r) => r.st.total).length}</b></button>
         <div className="seg">
-          {[[24, '24h'], [72, '3 days']].map(([h, l]) => <button key={h} className={win === h ? 'on' : ''} onClick={() => setWin(h as number)}>{l}</button>)}
+          {winOptions.map((h) => <button key={h} className={winH === h ? 'on' : ''} onClick={() => setWin(h)}>{h === 24 ? '24h' : expiryLabel(h)}</button>)}
         </div>
         <button className={playing ? 'on' : ''} onClick={() => setPlaying(!playing)} title="Fly through the latest events">{playing ? '⏸ Live' : '▶ Live'}</button>
         <button onClick={() => setGlobe(!globe)} title="Switch between the 3D globe and the flat map">{globe ? '🌐 3D' : '🗺 2D'}</button>

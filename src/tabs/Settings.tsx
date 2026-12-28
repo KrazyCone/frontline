@@ -1,8 +1,9 @@
-import { addDoc, collection, deleteDoc, doc } from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { signOut, type User } from 'firebase/auth';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useData } from '../data';
 import { auth, db, isAdminEmail } from '../firebase';
+import { MAX_EXPIRY_HOURS, MIN_EXPIRY_HOURS, expiryLabel, normalizeExpiryHours } from '../lib/cuba';
 import { usePrefs } from '../lib/prefs';
 
 export default function Settings({ user }: { user: User }) {
@@ -25,6 +26,45 @@ export default function Settings({ user }: { user: User }) {
 }
 
 const num = (s: FormDataEntryValue | null) => Number(s);
+
+/** Admin control for how long news dots and strike headlines stay before they expire. */
+function ExpiryForm() {
+  const { expiryHours } = useData();
+  const [hours, setHours] = useState(String(expiryHours));
+  const [msg, setMsg] = useState('');
+  const [busy, setBusy] = useState(false);
+  useEffect(() => setHours(String(expiryHours)), [expiryHours]);
+
+  const save = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const n = normalizeExpiryHours(hours);
+    setBusy(true); setMsg('');
+    try {
+      await setDoc(doc(db, 'config', 'app'), { hours: n, ts: Date.now() }, { merge: true });
+      setHours(String(n));
+      setMsg(`Saved. Dots and strike headlines now expire after ${expiryLabel(n)}.`);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={save}>
+      <h4>How long dots stay</h4>
+      <p className="muted">Each news dot and strike headline stays on the map until it expires. New reports of the same strike do not replace it. The current setting is {expiryLabel(expiryHours)} ({expiryHours} hours).</p>
+      <label className="field">Expire after (hours)
+        <input type="number" min={MIN_EXPIRY_HOURS} max={MAX_EXPIRY_HOURS} step="1" value={hours} onChange={(e) => setHours(e.target.value)} required />
+      </label>
+      <div className="zone-actions expiry-presets">
+        {[24, 72, 168].map((h) => <button key={h} type="button" onClick={() => setHours(String(h))}>{expiryLabel(h)}</button>)}
+      </div>
+      <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save expiry'}</button>
+      {msg && <p className="accent">{msg}</p>}
+    </form>
+  );
+}
 
 function Admin() {
   const { zones } = useData();
@@ -61,6 +101,7 @@ function Admin() {
       <h3>Admin</h3>
       <p className="muted">To edit a zone: open the Map, tap the zone, then tap <b>Edit zone</b>. Automatic zones keep updating from the news. You can rename them, recolor them, change fill opacity and the report threshold, or reset them to automatic defaults.</p>
       {msg && <p className="accent">{msg}</p>}
+      <ExpiryForm />
       <form onSubmit={addEvent}>
         <h4>Post an event</h4>
         <input name="title" placeholder="Headline" required />

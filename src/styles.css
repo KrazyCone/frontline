@@ -64,6 +64,7 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
 .zone-edit textarea { resize: vertical; }
 .zone-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .zone-actions button { flex: 1 1 auto; }
+.expiry-presets { margin-bottom: 10px; }
 .zone-edit .small { font-size: 12px; margin: 8px 0 0; }
 .wiki img { width: 100%; max-height: 190px; object-fit: cover; border-radius: 10px; }
 .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { margin-bottom: 4px; }
@@ -132,23 +133,17 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
 .cuba-banner b { display: block; font-size: 15px; line-height: 1.25; }
 .cuba-banner small { display: block; font-size: 11px; opacity: .85; margin-top: 2px; }
 .cuba-banner .go { font-size: 12px; font-weight: 700; white-space: nowrap; }
-.strike-ticker { flex: none; overflow: hidden; background: #0b0d10; border-bottom: 1px solid var(--line); padding: 5px 0; }
-.strike-track { display: flex; width: max-content; animation: strike-scroll linear infinite; will-change: transform; }
-.strike-ticker:hover .strike-track, .strike-ticker:active .strike-track, .strike-ticker:focus-within .strike-track { animation-play-state: paused; }
-.strike-group { display: flex; gap: 6px; padding-right: 6px; }
-.strike-bar { display: inline-flex; align-items: center; gap: 6px; border: 0; border-radius: 6px; padding: 5px 9px; font: inherit; font-size: 12px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+/* Strike headlines stay still in place until they expire; scroll sideways only when there are several. */
+.strike-ticker { flex: none; overflow-x: auto; background: #0b0d10; border-bottom: 1px solid var(--line); padding: 5px 6px; -webkit-overflow-scrolling: touch; scrollbar-width: thin; }
+.strike-group { display: flex; gap: 6px; width: max-content; }
+.strike-bar { display: inline-flex; align-items: center; gap: 6px; max-width: min(94vw, 620px); border: 0; border-radius: 6px; padding: 5px 9px; font: inherit; font-size: 12px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
 .strike-icon { flex: none; display: inline-flex; align-items: center; }
 .strike-icon svg { display: block; }
-.strike-bar b { font-size: 10px; letter-spacing: .05em; }
-.strike-bar em { font-style: normal; opacity: .8; }
+.strike-bar b { flex: none; font-size: 10px; letter-spacing: .05em; }
+.strike-bar span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.strike-bar em { flex: none; font-style: normal; opacity: .8; }
 .strike-bar.red { background: #e03131; color: #fff; }
 .strike-bar.yellow { background: #ffd43b; color: #2b2200; }
-@keyframes strike-scroll { from { transform: translateX(0); } to { transform: translateX(-50%); } }
-@media (prefers-reduced-motion: reduce) {
-  .strike-track { animation: none; }
-  .strike-ticker { overflow-x: auto; }
-  .strike-group[aria-hidden='true'] { display: none; }
-}
 /* Cuba tab: AI ground invasion risk card (tap switches 12 hours, 24 hours, 3 days) */
 .risk-box { flex: none; background: var(--panel); border-bottom: 1px solid var(--line); }
 .risk-card { display: block; width: 100%; text-align: left; border: 0; border-radius: 0; background: var(--panel); color: var(--text); padding: 8px 14px 7px; }

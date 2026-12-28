@@ -5,7 +5,8 @@ import { createHash } from 'node:crypto';
 import { fetchAirspaceFeatures } from './airspace';
 import { runInvasionRisk } from './invasion';
 import type { Ev, Strike } from '../src/types';
-import { cubaLanding, cubaStrikes, inCuba, isCubaEvent, mergeStrikes } from '../src/lib/cuba';
+import { cubaLanding, cubaStrikes, inCuba, isCubaEvent, mergeStrikes, normalizeExpiryHours } from '../src/lib/cuba';
+import { placementFix, refineEventPlacement, refineStrikePlacement } from '../src/lib/place';
 import { Transient, db, gemini } from './lib';
 import { CONFLICT_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
 
@@ -46,7 +47,7 @@ const get = async (u: string) => {
 
 const PROMPT = `You triage news headlines for a global conflict and energy tracker. For each numbered headline decide whether it reports (a) a specific armed-conflict event (attack, strike, clash, shelling, military movement, invasion, explosions, casualties, ceasefire news) or (b) a blackout, major power outage, or damage to power plants, substations or the electricity grid anywhere in the world (war, storm, sabotage or technical failure).
 Return a JSON array with one object per headline: {"i":number,"relevant":boolean,"lat":number,"lon":number,"country":string,"conflict":string,"type":"airstrike"|"battle"|"explosion"|"shelling"|"naval"|"ceasefire"|"civilians"|"protest"|"other","severity":1|2|3,"power":boolean,"summary":string}.
-lat/lon = the place where the event happened (for a strike or attack, the target location, not the attacker's capital). Use the named city, else the capital of the country where it happened. country = the country where it happened (common English name). conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war", "US-Cuba conflict"; keep the same name for the same conflict across headlines; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation such as one country launching military strikes on another; 2 notable; 1 minor. Mark a major military strike, invasion, or attack relevant even if the headline says details are still emerging or it is a live update. If not relevant, set relevant false and use 0 / "" for the rest.
+lat/lon = the exact place where the reported event happened, NOT where the article was written and NOT the attacker's capital. Rules: (1) For a strike, attack, bombing or explosion on Cuba, use the specific target named in the headline or summary (a port, harbor, shipyard, base, airport, refinery or city in Cuba). A strike on a Cuban port goes on that port. If the text only says "US strikes Cuba" and names no place, use Havana port (23.1383, -82.3556); never use Washington. (2) For a reaction, celebration, protest, vigil, statement, flight disruption or any event by American Cubans or Cuban Americans in the United States, use the US city where it happened and set country to "United States" (for example Miami or Hialeah, Florida = 25.76, -80.19); never place a US celebration or protest inside Cuba. (3) For all other events use the named city, else the capital of the country where it happened. country = the country where it happened (common English name). conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war", "US-Cuba conflict"; keep the same name for the same conflict across headlines; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation such as one country launching military strikes on another; 2 notable; 1 minor. Mark a major military strike, invasion, or attack relevant even if the headline says details are still emerging or it is a live update. If not relevant, set relevant false and use 0 / "" for the rest.
 Headlines in any language other than English are never relevant: set relevant false for them.
 Headlines:
 `;
@@ -109,19 +110,26 @@ async function news() {
         handled.add(o.i);
         const [id, it] = batch[o.i];
         if (!o.relevant || !valid(o)) continue;
-        const country = String(o.country).trim();
+        let country = String(o.country).trim();
         const power = o.power === true;
         const conflict = String(o.conflict ?? '').trim() || (power ? '' : `${country} conflict`);
         const severity = [1, 2, 3].includes(o.severity) ? o.severity : 1;
+        const type = String(o.type ?? 'other');
+        const summary = String(o.summary ?? '');
+        // Pin clear cases: US reactions in Florida/US cities and strikes on named Cuban ports.
+        const fix = placementFix({ title: it.title, summary: `${it.summary ?? ''} ${summary}`.trim(), lat: o.lat, lon: o.lon, country, conflict, type });
+        const lat = fix ? fix.lat : o.lat;
+        const lon = fix ? fix.lon : o.lon;
+        if (fix) country = fix.country;
         const payload = {
           title: it.title,
-          summary: String(o.summary ?? ''),
-          lat: o.lat,
-          lon: o.lon,
+          summary,
+          lat,
+          lon,
           country,
           conflict,
           power,
-          type: String(o.type ?? 'other'),
+          type,
           severity: severity as 1 | 2 | 3,
           source: it.source ?? new URL(it.url).hostname.replace(/^www\./, ''),
           url: it.url,
@@ -129,7 +137,7 @@ async function news() {
         };
         w.set(db.collection('events').doc(id), payload);
         savedEvents.push({ id, ...payload });
-        console.log(`saved: ${conflict || 'power'} | ${country} | sev ${severity} | ${o.lat},${o.lon} | ${it.title.slice(0, 110)}`);
+        console.log(`saved: ${conflict || 'power'} | ${country} | sev ${severity} | ${lat},${lon} | ${it.title.slice(0, 110)}`);
         written++;
       }
       await w.commit();
@@ -160,41 +168,45 @@ async function news() {
 }
 
 /**
- * Keep saved strikes frozen for 3 days. On the first run this seeds the list from recent events;
- * after that, copies of an active strike are ignored and only genuinely new strikes are added.
+ * Keep saved strikes frozen until the expiry setting ends them (default 3 days). On the first run this
+ * seeds the list from recent events; after that, copies of an active strike are ignored and only
+ * genuinely new strikes are added. Changing the expiry setting in Settings updates existing strikes too.
  */
 const STRIKES_VERSION = 2;
 
 async function updateStrikes(fresh: Ev[]) {
   const ref = db.doc('strikes/latest');
-  const snap = await ref.get();
+  const [snap, cfgSnap] = await Promise.all([ref.get(), db.doc('config/app').get()]);
   const now = Date.now();
   const data = snap.data();
+  const hours = normalizeExpiryHours(cfgSnap.data()?.hours);
   let items: Strike[];
   let seeded = false;
   if (snap.exists && data?.v === STRIKES_VERSION) {
-    items = (data.items ?? []) as Strike[];
+    items = ((data.items ?? []) as Strike[]).map(refineStrikePlacement);
   } else {
-    const recent = await db.collection('events').where('ts', '>', now - 72 * 36e5).orderBy('ts', 'desc').limit(600).get();
-    const stored = recent.docs.map((d) => ({ id: d.id, ...d.data() } as Ev));
-    items = cubaStrikes(stored, now);
+    const recent = await db.collection('events').where('ts', '>', now - hours * 36e5).orderBy('ts', 'desc').limit(600).get();
+    const stored = recent.docs.map((d) => refineEventPlacement({ id: d.id, ...d.data() } as Ev));
+    items = cubaStrikes(stored, now, hours);
     seeded = true;
-    console.log(`strikes: seeded ${items.length} from ${stored.length} recent events`);
+    console.log(`strikes: seeded ${items.length} from ${stored.length} recent events (expire ${hours}h)`);
   }
-  const before = items.filter((s) => s.expiresAt > now).map((s) => `${s.id}:${s.reports}:${s.severity}`).join('|');
-  const next = mergeStrikes(items, fresh, now);
-  const after = next.items.map((s) => `${s.id}:${s.reports}:${s.severity}`).join('|');
-  if (seeded || next.added > 0 || before !== after) await ref.set({ v: STRIKES_VERSION, ts: now, items: next.items });
-  console.log(`strikes: ${next.added} new, ${next.items.length} active`);
+  const sig = (list: Strike[]) => list.map((s) => `${s.id}:${s.reports}:${s.severity}:${s.expiresAt}:${s.best.lat.toFixed(3)},${s.best.lon.toFixed(3)}`).join('|');
+  const before = sig(items);
+  const next = mergeStrikes(items, fresh, now, hours);
+  const after = sig(next.items);
+  const hoursChanged = data?.hours !== hours;
+  if (seeded || next.added > 0 || before !== after || hoursChanged) await ref.set({ v: STRIKES_VERSION, ts: now, hours, items: next.items });
+  console.log(`strikes: ${next.added} new, ${next.items.length} active, expire after ${hours}h`);
 }
 
 /** Landing and strike diagnostics for the Cuba tab. */
-function configDiag(rows: any[]) {
+function configDiag(rows: any[], hours = 72) {
   const now = Date.now();
-  const inside = rows.filter((e) => isCubaEvent(e) && inCuba(e) && now - e.ts <= 72 * 36e5);
-  const land = cubaLanding(rows as any, now);
-  console.log(`diag: ${inside.length} Cuba events in 72h; landing: ${land ? `${land.id} | sev ${land.severity} | ${land.title}` : 'none'}`);
-  const strikes = cubaStrikes(rows as any, now);
+  const inside = rows.filter((e) => isCubaEvent(e) && inCuba(e) && now - e.ts <= hours * 36e5);
+  const land = cubaLanding(rows as any, now, hours);
+  console.log(`diag: ${inside.length} Cuba events in ${hours}h; landing: ${land ? `${land.id} | sev ${land.severity} | ${land.title}` : 'none'}`);
+  const strikes = cubaStrikes(rows as any, now, hours);
   console.log(`diag strikes: ${strikes.length}`);
   for (const s of strikes) console.log(`diag strike: sev ${s.severity} | ${s.reports} reports | first ${new Date(s.firstTs).toISOString()} | expires ${new Date(s.expiresAt).toISOString()} | ${s.best.title}`);
 }
@@ -202,9 +214,12 @@ function configDiag(rows: any[]) {
 /** Manual debug run (`DIAG=true`): compact landing and strike check against stored events. */
 async function diagnose() {
   try {
-    const snap = await db.collection('events').where('ts', '>', Date.now() - 3 * 864e5).orderBy('ts', 'desc').limit(400).get();
-    const rows = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    configDiag(rows);
+    const cfg = (await db.doc('config/app').get()).data();
+    const hours = normalizeExpiryHours(cfg?.hours);
+    console.log(`diag config: dots expire after ${hours}h`);
+    const snap = await db.collection('events').where('ts', '>', Date.now() - Math.max(hours, 72) * 36e5).orderBy('ts', 'desc').limit(400).get();
+    const rows = snap.docs.map((d) => refineEventPlacement({ id: d.id, ...d.data() } as Ev));
+    configDiag(rows, hours);
     const inv = (await db.doc('invasion/latest').get()).data() as any;
     if (!inv) console.log('diag invasion: none');
     else {

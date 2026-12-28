@@ -6,7 +6,8 @@ import { mixByCountry, parseCsv, readPlants } from '../scripts/csv';
 import { POWER_RE, isEnglish, parseBsky, vesselKind } from '../scripts/util';
 import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../src/lib/conflicts';
 import { normCountry } from '../src/lib/countries';
-import { cubaLanding, cubaStrikes, mergeStrikes } from '../src/lib/cuba';
+import { cubaLanding, cubaStrikes, dotsWithFrozenStrikes, expiryLabel, mergeStrikes, normalizeExpiryHours, strikeExpiry } from '../src/lib/cuba';
+import { placementFix, refineEventPlacement, refineStrikePlacement } from '../src/lib/place';
 import { HORIZONS, RISK_LABEL, cleanWebItems, describeRegion, horizonLabel, isRiskDue, nextHorizon, normalizeRisk, parseRiskJson, riskLevel, summarizeKeyWest } from '../src/lib/invasion';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../src/lib/kinds';
 import { bestEvent, bestPerDot } from '../src/lib/ranking';
@@ -274,10 +275,17 @@ test('Cuba strikes stay fixed for 3 days and ignore later copies and false alarm
   assert.equal(mergeStrikes(initial, [], initial[0].expiresAt - 6e4).items.length, 1);
   assert.equal(mergeStrikes(initial, [], initial[0].expiresAt + 6e4).items.length, 0);
 
-  // A later, separate strike at the same place gets its own bar.
+  // A later report of the same strike at the same place does not add a bar or replace the frozen one.
   const later = mergeStrikes(initial, [rep('e', 'US launches new strikes on Havana', t0 + 25 * 36e5, 3)], t0 + 25 * 36e5);
-  assert.equal(later.added, 1);
-  assert.equal(later.items.length, 2);
+  assert.equal(later.added, 0);
+  assert.equal(later.items.length, 1);
+  assert.equal(later.items[0].best.id, 'b');
+  assert.equal(later.items[0].reports, 3);
+  // A strike at a different place gets its own bar.
+  const elsewhereEv = ev(0, 20.02, -75.83, t0 + 25 * 36e5, { ...cuba, id: 'g', title: 'US strikes Guantanamo', severity: 3, type: 'airstrike' });
+  const elsewhere = mergeStrikes(initial, [elsewhereEv], t0 + 25 * 36e5);
+  assert.equal(elsewhere.added, 1);
+  assert.equal(elsewhere.items.length, 2);
 
   // Reactions, quotes, plans and general "situation on the ground" stories are not strikes.
   const bad = [
@@ -454,4 +462,84 @@ test('web search items keep fresh unique links and drop old or broken ones', () 
   assert.equal(items.length, 2);
   assert.equal(items[0].title, 'Navy ship spotted off Cuba coast');
   assert.equal(items[1].source, 'ClashReport');
+});
+
+test('Cuba stories go to the US reaction city and strikes go on the named Cuban port', () => {
+  const place = (title: string, summary = '', o: Partial<Ev> = {}) =>
+    placementFix({ title, summary, lat: 23.1136, lon: -82.3666, country: 'Cuba', conflict: 'US-Cuba conflict', ...o });
+  const miami = place('American Cubans celebrate US strikes on Cuba');
+  assert.deepEqual([miami?.lat, miami?.lon, miami?.country], [25.7617, -80.1918, 'United States']);
+  const hialeah = place('Cubans in Hialeah gather to support relatives after US strikes on Cuba');
+  assert.deepEqual([hialeah?.lat, hialeah?.lon, hialeah?.country], [25.8576, -80.2781, 'United States']);
+  const havana = place('US strikes Havana port');
+  assert.deepEqual([havana?.lat, havana?.lon, havana?.country], [23.1383, -82.3556, 'Cuba']);
+  const cubaOnly = place('US strikes Cuba');
+  assert.deepEqual([cubaOnly?.lat, cubaOnly?.lon], [23.1383, -82.3556]);
+  // Miami in the summary alone does not move a strike dot out of Cuba.
+  const strikeWithMiami = place('US strikes Cuba', 'Flights from Miami canceled');
+  assert.deepEqual([strikeWithMiami?.lat, strikeWithMiami?.lon, strikeWithMiami?.country], [23.1383, -82.3556, 'Cuba']);
+  const mariel = place('US airstrikes hit Mariel port, Cuba');
+  assert.deepEqual([mariel?.lat, mariel?.lon], [22.99, -82.75]);
+  const cienfuegos = place('Explosions reported at Cienfuegos, Cuba');
+  assert.deepEqual([cienfuegos?.lat, cienfuegos?.lon], [22.1167, -80.45]);
+  const airport = place('US strikes Havana airport');
+  assert.deepEqual([airport?.lat, airport?.lon], [23.1136, -82.3666]);
+  assert.equal(place('Missile strike hits Kyiv', '', { country: 'Ukraine', conflict: 'Russia-Ukraine war' }), null);
+  // Old saved events get the same fix on the client.
+  const refined = refineEventPlacement(ev(1, 23.1136, -82.3666, Date.now(), { title: 'American Cubans celebrate US strikes on Cuba', country: 'Cuba', conflict: 'US-Cuba conflict' }));
+  assert.equal(refined.country, 'United States');
+  assert.ok(Math.abs(refined.lat - 25.7617) < 1e-6);
+  // A frozen strike keeps its headline but its dot moves to the port.
+  const frozen = cubaStrikes([ev(1, 23.1136, -82.3666, Date.now(), { country: 'Cuba', conflict: 'US-Cuba conflict', title: 'US strikes Havana port', type: 'airstrike', severity: 3 })], Date.now())[0];
+  const moved = refineStrikePlacement(frozen);
+  assert.equal(moved.best.title, 'US strikes Havana port');
+  assert.deepEqual([moved.best.lat, moved.best.lon], [23.1383, -82.3556]);
+});
+
+test('expiry setting is editable and frozen strike headlines stay until it ends', () => {
+  assert.equal(normalizeExpiryHours(undefined), 72);
+  assert.equal(normalizeExpiryHours('bad'), 72);
+  assert.equal(normalizeExpiryHours(0), 1);
+  assert.equal(normalizeExpiryHours(999), 336);
+  assert.equal(normalizeExpiryHours('48'), 48);
+  assert.deepEqual([expiryLabel(72), expiryLabel(24), expiryLabel(1), expiryLabel(36)], ['3 days', '1 day', '1 hour', '36 hours']);
+  const t0 = Date.parse('2026-12-28T07:00:00Z');
+  const cuba = { country: 'Cuba', conflict: 'US-Cuba conflict' };
+  const rep = (id: string, title: string, ts: number, severity: 1 | 2 | 3) =>
+    ev(0, 23.1136, -82.3666, ts, { ...cuba, id, title, severity, type: 'airstrike' });
+  const initial = cubaStrikes([rep('a', 'US strikes Havana port', t0, 2)], t0 + 36e5);
+  assert.equal(initial[0].expiresAt, t0 + 72 * 36e5);
+  assert.equal(strikeExpiry(initial[0], 24), t0 + 24 * 36e5);
+  // Shorten the setting to 1 day: the saved strike ends then.
+  assert.equal(mergeStrikes(initial, [], t0 + 25 * 36e5, 24).items.length, 0);
+  // Extend it to 7 days: the strike stays with its frozen headline, even after a newer, bigger report.
+  const long = mergeStrikes(initial, [rep('b', 'US airstrikes hit Havana shipyard', t0 + 6 * 36e5, 3)], t0 + 7 * 36e5, 168);
+  assert.equal(long.added, 0);
+  assert.equal(long.items.length, 1);
+  assert.equal(long.items[0].best.id, 'a');
+  assert.equal(long.items[0].best.title, 'US strikes Havana port');
+  assert.equal(long.items[0].reports, 1);
+  assert.equal(long.items[0].expiresAt, t0 + 168 * 36e5);
+  assert.equal(mergeStrikes(initial, [], t0 + 168 * 36e5 + 6e4, 168).items.length, 0);
+});
+
+test('new reports of a strike do not replace its frozen dot but still reach the event list', () => {
+  const now = Date.parse('2026-12-28T19:00:00Z');
+  const t0 = now - 40 * 36e5;
+  const cuba = { country: 'Cuba', conflict: 'US-Cuba conflict' };
+  const first = ev(0, 23.1136, -82.3666, t0, { ...cuba, id: 's1', title: 'US strikes Havana port', type: 'airstrike', severity: 2 });
+  const saved = cubaStrikes([first], t0 + 36e5);
+  // A much newer, bigger report from the same strike (39 hours later) still does not replace the frozen dot.
+  const newer = ev(0, 23.12, -82.36, now - 36e5, { ...cuba, id: 's2', title: 'US airstrikes hit Havana shipyard', type: 'airstrike', severity: 3 });
+  const otherPlace = ev(0, 20.02, -75.83, now - 2 * 36e5, { ...cuba, id: 's3', title: 'Explosions near Guantanamo', type: 'explosion', severity: 3 });
+  const reaction = ev(0, 25.76, -80.19, now - 36e5, { country: 'United States', conflict: 'US-Cuba conflict', id: 'm1', title: 'Cubans in Miami celebrate US strikes on Cuba', type: 'other', severity: 2 });
+  const all = [first, newer, otherPlace, reaction];
+  const dots = dotsWithFrozenStrikes(all, saved, (e) => conflictFor(e)?.id ?? e.conflict, now, 72);
+  assert.deepEqual(dots.map((e) => e.id).sort(), ['m1', 's1', 's3']);
+  assert.equal(dots.find((e) => e.id === 's1')!.title, 'US strikes Havana port');
+  // The newer report is still stored and listed in the conflict menu.
+  assert.ok(all.some((e) => e.id === 's2'));
+  // After the expiry setting ends, the frozen dot is gone too.
+  const later = dotsWithFrozenStrikes(all, saved, (e) => conflictFor(e)?.id ?? e.conflict, t0 + 73 * 36e5, 72);
+  assert.ok(!later.some((e) => e.id === 's1'));
 });

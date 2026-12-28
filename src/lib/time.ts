@@ -6,6 +6,15 @@ export const ago = (ts: number) => {
 /** "8m ago", or "just now". */
 export const agoText = (ts: number) => (ago(ts) === 'now' ? 'just now' : `${ago(ts)} ago`);
 
+/** "2d 4h left" or "35m left" until a future timestamp. */
+export const leftText = (until: number, now = Date.now()) => {
+  const m = Math.max(0, Math.ceil((until - now) / 6e4));
+  if (m < 60) return `${m}m left`;
+  const h = Math.floor(m / 60);
+  const d = Math.floor(h / 24);
+  return d > 0 ? `${d}d ${h % 24}h left` : `${h}h left`;
+};
+
 export const EASTERN_TZ = 'America/New_York';
 
 const easternDate = (d: Date) => {
