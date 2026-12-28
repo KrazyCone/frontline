@@ -53,6 +53,14 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
 .layers summary { cursor: pointer; } .layers label { display: flex; gap: 6px; align-items: center; margin-top: 6px; } .layers input { width: auto; margin: 0; }
 .sheet { position: absolute; left: 0; right: 0; bottom: 0; max-height: 55%; overflow: auto; background: var(--panel); border-top: 1px solid var(--line); border-radius: 16px 16px 0 0; padding: 14px 16px 20px; z-index: 3; }
 .sheet .x { position: absolute; top: 8px; right: 10px; border: 0; font-size: 22px; line-height: 1; padding: 2px 8px; background: none; }
+.zone-edit { margin: 12px 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.zone-edit h4 { margin: 0 0 8px; }
+.zone-edit input[type='color'] { height: 44px; padding: 3px; }
+.zone-edit input[type='range'] { padding: 0; height: 32px; }
+.zone-edit textarea { resize: vertical; }
+.zone-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.zone-actions button { flex: 1 1 auto; }
+.zone-edit .small { font-size: 12px; margin: 8px 0 0; }
 .wiki img { width: 100%; max-height: 190px; object-fit: cover; border-radius: 10px; }
 .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { margin-bottom: 4px; }
 

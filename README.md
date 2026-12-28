@@ -40,8 +40,8 @@ There is no server to run. GitHub jobs, started on time by the free Cloudflare W
 
 | What | Source |
 |---|---|
-| Headlines | RSS from BBC, Al Jazeera, The New York Times, The Guardian, DW, France 24, NPR, UN News and Sky News. Only headlines and short summaries are used, and every item links back to the original. |
-| Trusted accounts | Public posts from news organisations on [Bluesky](https://bsky.app) (AP, Reuters, Al Jazeera, NYT, Guardian, Washington Post, Bellingcat, NPR, France 24). |
+| Headlines | RSS from BBC, Al Jazeera, The New York Times, The Guardian, DW, France 24, NPR, UN News, Sky News, CBS News, NBC News and ABC News. Only headlines and short summaries are used, and every item links back to the original. |
+| Trusted accounts | Public posts from news organisations on [Bluesky](https://bsky.app) (AP, Reuters, Al Jazeera, NYT, Guardian, Washington Post, Bellingcat, NPR, France 24, CBS News, NBC News, CNN, USA Today). |
 | Global news index | [GDELT](https://www.gdeltproject.org) |
 | Conflict event data (optional) | [ACLED](https://acleddata.com). Check their terms of use before running a public copy. |
 | Classification, locations, summaries | Google Gemini (free tier) |

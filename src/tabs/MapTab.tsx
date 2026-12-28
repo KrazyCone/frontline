@@ -13,7 +13,7 @@ import { usePrefs } from '../lib/prefs';
 import { agoText } from '../lib/time';
 import { tensionColor, tensionLevel, tensionSeries } from '../lib/tension';
 import type { Ev } from '../types';
-import { activityZones, adminZones } from '../lib/zones';
+import { activityZones, adminZones, isZoneColor } from '../lib/zones';
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -65,7 +65,7 @@ function setup(m: maplibregl.Map) {
   m.addLayer({ id: 'countries', type: 'fill', source: 'countries', paint: { 'fill-color': '#000', 'fill-opacity': 0 } }, before);
   m.addLayer({ id: 'power-fill', type: 'fill', source: 'countries', paint: { 'fill-color': 'rgba(0,0,0,0)', 'fill-opacity': 0.38 } }, before);
   m.addLayer({ id: 'country-hl', type: 'fill', source: 'countries', filter: ['==', ['get', 'NAME'], ''], paint: { 'fill-color': '#4cc9f0', 'fill-opacity': 0.16 } }, before);
-  m.addLayer({ id: 'zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['case', ['get', 'admin'], 0.3, 0.16] } }, before);
+  m.addLayer({ id: 'zones-fill', type: 'fill', source: 'zones', paint: { 'fill-color': ['get', 'color'], 'fill-opacity': ['coalesce', ['get', 'opacity'], ['case', ['get', 'admin'], 0.3, 0.16]] as never } }, before);
   m.addLayer({ id: 'zones-glow', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 8, 'line-blur': 6, 'line-opacity': 0.35 } }, before);
   m.addLayer({ id: 'zones-line', type: 'line', source: 'zones', paint: { 'line-color': ['get', 'color'], 'line-width': 1.4, 'line-opacity': 0.9 } }, before);
   m.addLayer({
@@ -125,8 +125,8 @@ function setView(m: maplibregl.Map, globe: boolean) {
   setLimits(m, globe);
 }
 
-export default function MapTab({ active }: { active: boolean }) {
-  const { events, vessels, zones, planes } = useData();
+export default function MapTab({ active, canEdit = false }: { active: boolean; canEdit?: boolean }) {
+  const { events, vessels, zones, planes, zoneStyles } = useData();
   const { theme } = usePrefs();
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | undefined>(undefined);
@@ -144,8 +144,8 @@ export default function MapTab({ active }: { active: boolean }) {
   const [playing, setPlaying] = useState(false);
   const [cur, setCur] = useState<Ev | null>(null);
   // Map callbacks outlive renders, so they read the latest values from here.
-  const live = useRef({ events, vessels, zones, planes, vis, win, power, globe });
-  live.current = { events, vessels, zones, planes, vis, win, power, globe };
+  const live = useRef({ events, vessels, zones, planes, zoneStyles, vis, win, power, globe });
+  live.current = { events, vessels, zones, planes, zoneStyles, vis, win, power, globe };
 
   const inWindow = useMemo(() => events.filter((e) => Date.now() - e.ts < win * 36e5), [events, win]);
   const stats = useMemo(() => conflictStats(inWindow), [inWindow]);
@@ -214,9 +214,20 @@ export default function MapTab({ active }: { active: boolean }) {
     set('pulse', fc(evs.filter((e) => e.severity === 3 && now - e.ts < 6 * 36e5).map((e) => pt(e.lon, e.lat, {}))));
     set('planes', fc(L.planes.map((p) => pt(p.lon, p.lat, { id: p.hex, kind: planeKind(p), trk: p.trk ?? 0, rank: planeRank(p), label: p.flight?.trim() || p.t || p.hex, ty: shortType(p) }))));
     set('vessels', fc(L.vessels.map((v) => pt(v.lon, v.lat, { id: v.mmsi, kind: vesselKindOf(v), hdg: v.hdg ?? 0 }))));
+    const styles = new Map(L.zoneStyles.map((s) => [s.key, s]));
     const zoneKey = (e: (typeof evs)[number]) => {
       const c = conflictFor(e);
-      return c ? { key: c.id, name: c.name, color: colorFor(c.id) } : { key: e.conflict, name: e.conflict, color: colorFor(e.conflict) };
+      const key = c ? c.id : e.conflict;
+      const baseName = c ? c.name : e.conflict;
+      const baseColor = c ? colorFor(c.id) : colorFor(e.conflict);
+      const s = styles.get(key);
+      return {
+        key,
+        name: (s?.name ?? '').trim() || baseName,
+        color: s?.color && isZoneColor(s.color) ? s.color : baseColor,
+        opacity: s?.opacity,
+        minReports: s?.minReports,
+      };
     };
     set('zones', fc([...activityZones(evs, now, zoneKey).features, ...adminZones(L.zones)]));
     if (L.power) {
@@ -246,12 +257,13 @@ export default function MapTab({ active }: { active: boolean }) {
       mk.getElement().style.display = live.current.vis['Conflict labels'] ? '' : 'none';
       hotMarkers.current.push(mk);
     };
-    for (const c of CONFLICTS) add(c.name, c.lon, c.lat, byId.get(c.id)!.day, { kind: 'conflict', id: c.id }, c.zoom);
+    const labelFor = (key: string, fallback: string) => live.current.zoneStyles.find((s) => s.key === key)?.name?.trim() || fallback;
+    for (const c of CONFLICTS) add(labelFor(c.id, c.name), c.lon, c.lat, byId.get(c.id)!.day, { kind: 'conflict', id: c.id }, c.zoom);
     for (const [name, st] of other) {
       const evs = live.current.events.filter((e) => e.conflict === name);
       if (!evs.length) continue;
       const lat = evs.reduce((a, e) => a + e.lat, 0) / evs.length, lon = evs.reduce((a, e) => a + e.lon, 0) / evs.length;
-      add(name, lon, lat, st.day, { kind: 'conflict', id: name, other: name }, 5);
+      add(labelFor(name, name), lon, lat, st.day, { kind: 'conflict', id: name, other: name }, 5);
     }
   };
 
@@ -311,7 +323,7 @@ export default function MapTab({ active }: { active: boolean }) {
     if (firstTheme.current) { firstTheme.current = false; return; }
     map.current?.setStyle(STYLES[theme], { diff: false }); // full reload so 'style.load' re-adds our layers
   }, [theme]);
-  useEffect(push, [events, vessels, zones, planes, win, power]);
+  useEffect(push, [events, vessels, zones, planes, zoneStyles, win, power]);
   useEffect(applyVis, [vis]);
   useEffect(() => {
     const m = map.current;
@@ -369,8 +381,10 @@ export default function MapTab({ active }: { active: boolean }) {
     const s = q.trim().toLowerCase();
     if (s.length < 2) return;
     const out: { label: string; sub: string; go: () => void }[] = [];
-    for (const c of CONFLICTS)
-      if (`${c.name} ${c.countries.join(' ')}`.toLowerCase().includes(s)) out.push({ label: c.name, sub: 'Conflict', go: () => pick({ kind: 'conflict', id: c.id }, { lon: c.lon, lat: c.lat, zoom: c.zoom }) });
+    for (const c of CONFLICTS) {
+      const label = zoneStyles.find((x) => x.key === c.id)?.name?.trim() || c.name;
+      if (`${c.name} ${label} ${c.countries.join(' ')}`.toLowerCase().includes(s)) out.push({ label, sub: 'Conflict', go: () => pick({ kind: 'conflict', id: c.id }, { lon: c.lon, lat: c.lat, zoom: c.zoom }) });
+    }
     for (const p of planes.filter((x) => (x.flight ?? '').toLowerCase().includes(s) || x.hex === s).slice(0, 3))
       out.push({ label: p.flight?.trim() || p.hex, sub: `Aircraft ${p.desc ?? p.t ?? ''}`, go: () => pick({ kind: 'plane', p }, { lon: p.lon, lat: p.lat, zoom: 7 }) });
     for (const v of vessels.filter((x) => x.name.toLowerCase().includes(s)).slice(0, 3))
@@ -396,13 +410,14 @@ export default function MapTab({ active }: { active: boolean }) {
   const tNow = series[series.length - 1], tYesterday = series[series.length - 9];
 
   const list = useMemo(() => {
-    const rows = CONFLICTS.map((c) => ({ id: c.id, name: c.name, region: c.region, st: stats.byId.get(c.id)!, s: { kind: 'conflict', id: c.id } as Sel, lon: c.lon, lat: c.lat, zoom: c.zoom }));
+    const labelFor = (key: string, fallback: string) => zoneStyles.find((s) => s.key === key)?.name?.trim() || fallback;
+    const rows = CONFLICTS.map((c) => ({ id: c.id, name: labelFor(c.id, c.name), region: c.region, st: stats.byId.get(c.id)!, s: { kind: 'conflict', id: c.id } as Sel, lon: c.lon, lat: c.lat, zoom: c.zoom }));
     for (const [name, st] of stats.other) {
       const evs = inWindow.filter((e) => e.conflict === name);
-      if (evs.length) rows.push({ id: name, name, region: 'Other', st, s: { kind: 'conflict', id: name, other: name }, lon: evs[0].lon, lat: evs[0].lat, zoom: 5 });
+      if (evs.length) rows.push({ id: name, name: labelFor(name, name), region: 'Other', st, s: { kind: 'conflict', id: name, other: name }, lon: evs[0].lon, lat: evs[0].lat, zoom: 5 });
     }
     return rows.sort((a, b) => b.st.day - a.st.day || b.st.total - a.st.total);
-  }, [stats, inWindow]);
+  }, [stats, inWindow, zoneStyles]);
 
   return (
     <div className="mapwrap">
@@ -470,7 +485,7 @@ export default function MapTab({ active }: { active: boolean }) {
           <polyline fill="none" stroke={tensionColor(tNow)} strokeWidth="2" strokeLinejoin="round" points={series.map((v, i) => `${(i * 120) / (series.length - 1)},${34 - (v / 100) * 32}`).join(' ')} />
         </svg>
       </div>
-      {sel && <Sheet sel={sel} events={events} power={power} close={() => setSel(null)} pick={pick} />}
+      {sel && <Sheet sel={sel} events={events} power={power} zoneStyles={zoneStyles} canEdit={canEdit} close={() => setSel(null)} pick={pick} />}
     </div>
   );
 }

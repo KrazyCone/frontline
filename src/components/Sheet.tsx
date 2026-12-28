@@ -1,11 +1,14 @@
-import { useEffect, useState, type ReactNode } from 'react';
-import { CONFLICTS, conflictFor, conflictStats, levelOf } from '../lib/conflicts';
+import { addDoc, collection, deleteDoc, doc, updateDoc } from 'firebase/firestore';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
+import { db } from '../firebase';
+import { CONFLICTS, colorFor, conflictFor, conflictStats, levelOf } from '../lib/conflicts';
 import { sameCountry } from '../lib/countries';
 import { EVENT_LABEL, VESSEL_LABEL, eventKind, vesselKindOf } from '../lib/kinds';
 import { FUEL, accessColor, type Power } from '../lib/power';
 import { ago, agoText } from '../lib/time';
 import { wikiLookup, type Wiki } from '../lib/wiki';
-import type { Ev, Plane, Plant, Vessel } from '../types';
+import { isZoneColor } from '../lib/zones';
+import type { Ev, Plane, Plant, Vessel, ZoneStyle } from '../types';
 
 export type Sel =
   | { kind: 'country'; title: string; iso: string; names: string[] }
@@ -20,6 +23,8 @@ type Props = {
   sel: Sel;
   events: Ev[];
   power: Power | null;
+  zoneStyles: ZoneStyle[];
+  canEdit: boolean;
   close: () => void;
   pick: (s: Sel, fly?: { lon: number; lat: number; zoom: number }) => void;
 };
@@ -126,7 +131,155 @@ function PowerTab({ s, power, events, pick }: { s: Extract<Sel, { kind: 'country
   );
 }
 
-export default function Sheet({ sel, events, power, close, pick }: Props) {
+const hex6 = (c: string, fallback: string) => (/^#[0-9a-f]{6}$/i.test(c) ? c : fallback);
+const clampNum = (v: unknown, lo: number, hi: number, fallback: number, round = false) => {
+  const n = Number(v);
+  if (v === undefined || v === null || v === '' || !Number.isFinite(n)) return fallback;
+  const x = Math.max(lo, Math.min(hi, n));
+  return round ? Math.round(x) : x;
+};
+
+/** Zone info plus, for the admin, inline editing of both saved zones and automatic activity zones. */
+function ZonePanel({ z, list, zoneStyles, canEdit, pick, close, embedded = false }: { z: Record<string, unknown>; list: Ev[]; zoneStyles: ZoneStyle[]; canEdit: boolean; pick: Props['pick']; close: () => void; embedded?: boolean }) {
+  const adminZone = z.admin === true;
+  const key = String(z.key ?? '');
+  const override = adminZone ? undefined : zoneStyles.find((s) => s.key === key);
+  const conflict = adminZone ? undefined : CONFLICTS.find((c) => c.id === key);
+  const defaultName = adminZone ? String(z.name ?? 'Zone') : conflict?.name ?? (key || 'Zone');
+  const autoColor = colorFor(key || defaultName);
+  const [name, setName] = useState(String(z.name ?? defaultName));
+  const [color, setColor] = useState(hex6(String(z.color ?? ''), adminZone ? '#ff3b30' : autoColor));
+  const [description, setDescription] = useState(String(z.description ?? ''));
+  const [opacity, setOpacity] = useState(clampNum(z.opacity, 0, 1, adminZone ? 0.3 : 0.16));
+  const [minReports, setMinReports] = useState(clampNum(override?.minReports ?? z.minReports, 1, 20, 3, true));
+  const [editing, setEditing] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+  const hidden = new Set(['name', 'description', 'color', 'count', 'admin', 'approx', 'key', 'zoneId', 'opacity', 'minReports']);
+  const extra = Object.entries(z).filter(([k, v]) => !hidden.has(k) && v !== '' && v !== null);
+
+  const save = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    const cleanName = name.trim();
+    if (!cleanName) { setMsg('Enter a zone name.'); return; }
+    if (!isZoneColor(color)) { setMsg('Pick a valid color.'); return; }
+    setBusy(true); setMsg('');
+    try {
+      const op = clampNum(opacity, 0, 1, adminZone ? 0.3 : 0.16);
+      if (adminZone) {
+        const zoneId = String(z.zoneId ?? '');
+        if (!zoneId) throw new Error('This zone has no saved id. Reload and try again.');
+        await updateDoc(doc(db, 'zones', zoneId), { name: cleanName, color, description: description.trim(), opacity: op });
+        setMsg('Zone saved.');
+      } else {
+        const min = clampNum(minReports, 1, 20, 3, true);
+        const data = { key, name: cleanName, color, opacity: op, minReports: min };
+        if (override) await updateDoc(doc(db, 'zoneStyles', override.id), data);
+        else await addDoc(collection(db, 'zoneStyles'), data);
+        setMinReports(min);
+        setMsg('Zone saved. It still updates automatically from the news.');
+      }
+      setName(cleanName);
+      setEditing(false);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const reset = async () => {
+    if (adminZone || !override) return;
+    if (!window.confirm('Reset this automatic zone to its default name, color and settings?')) return;
+    setBusy(true); setMsg('');
+    try {
+      await deleteDoc(doc(db, 'zoneStyles', override.id));
+      setName(defaultName); setColor(autoColor); setOpacity(0.16); setMinReports(3);
+      setMsg('Reset to automatic defaults.');
+      setEditing(false);
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const remove = async () => {
+    const zoneId = String(z.zoneId ?? '');
+    if (!adminZone || !zoneId) return;
+    if (!window.confirm('Delete this zone?')) return;
+    setBusy(true); setMsg('');
+    try {
+      await deleteDoc(doc(db, 'zones', zoneId));
+      close();
+    } catch (err) {
+      setMsg(err instanceof Error ? err.message : String(err));
+      setBusy(false);
+    }
+  };
+
+  return (
+    <>
+      {!embedded && (
+        <>
+          <h3><span style={{ color }}>■</span> {name || 'Zone'}</h3>
+          {adminZone ? (
+            <p className="muted">Control / territory zone</p>
+          ) : (
+            <p className="muted">Area of reported activity: {String(z.count)} reports in the last 72 hours. Updates automatically as new reports arrive and shows where events are happening, not who controls the ground.</p>
+          )}
+          {!editing && !!description && <p>{description}</p>}
+          {extra.map(([k, v]) => <div key={k} className="stat"><span>{k.replace(/[_-]/g, ' ')}</span><b>{String(v)}</b></div>)}
+        </>
+      )}
+      {canEdit && (
+        <div className="zone-edit">
+          {!editing ? (
+            <>
+              <button type="button" onClick={() => { setMsg(''); setEditing(true); }}>Edit zone</button>
+              {msg && <p className="accent">{msg}</p>}
+            </>
+          ) : (
+            <form onSubmit={save}>
+              <h4>Zone settings</h4>
+              <label className="field">Name
+                <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Zone name" required />
+              </label>
+              <div className="two">
+                <label className="field">Color
+                  <input type="color" value={color} onChange={(e) => setColor(e.target.value)} />
+                </label>
+                <label className="field">Fill opacity: {Math.round(opacity * 100)}%
+                  <input type="range" min="0" max="0.8" step="0.02" value={opacity} onChange={(e) => setOpacity(Number(e.target.value))} />
+                </label>
+              </div>
+              {adminZone ? (
+                <label className="field">Description
+                  <textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="Shown when the zone is tapped" />
+                </label>
+              ) : (
+                <label className="field">Show this zone from this many reports
+                  <input type="number" min="1" max="20" value={minReports} onChange={(e) => setMinReports(Number(e.target.value))} />
+                </label>
+              )}
+              {msg && <p className="accent">{msg}</p>}
+              <div className="zone-actions">
+                <button className="primary" disabled={busy}>{busy ? 'Saving…' : 'Save zone'}</button>
+                <button type="button" onClick={() => { setEditing(false); setMsg(''); }} disabled={busy}>Cancel</button>
+                {!adminZone && override && <button type="button" onClick={reset} disabled={busy}>Reset automatic</button>}
+                {adminZone && <button type="button" onClick={remove} disabled={busy}>Delete zone</button>}
+              </div>
+              <p className="muted small">The outline still follows the news automatically. Your name, color and opacity are kept.</p>
+            </form>
+          )}
+        </div>
+      )}
+      {!embedded && list.length > 0 && <EventList list={list} pick={pick} />}
+    </>
+  );
+}
+
+export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, pick }: Props) {
   let body: ReactNode;
 
   if (sel.kind === 'country') {
@@ -145,10 +298,21 @@ export default function Sheet({ sel, events, power, close, pick }: Props) {
     const { byId, other } = conflictStats(list);
     const st = sel.other ? other.get(sel.other) : byId.get(sel.id);
     const lvl = levelOf(st?.day ?? 0);
+    const key = sel.other ?? sel.id;
+    const style = zoneStyles.find((s) => s.key === key);
+    const title = style?.name?.trim() || c?.name || sel.other || 'Conflict';
+    const zoneColor = style?.color && isZoneColor(style.color) ? style.color : colorFor(key);
     body = (
       <>
-        <h3>{c?.name ?? sel.other} <span className={`badge ${lvl}`}>{lvl === 'high' ? 'High activity' : lvl === 'active' ? 'Active' : 'Quiet'}</span></h3>
+        <h3>{title} <span className={`badge ${lvl}`}>{lvl === 'high' ? 'High activity' : lvl === 'active' ? 'Active' : 'Quiet'}</span></h3>
         <p className="muted">{st?.day ?? 0} reports in 24h · {st?.total ?? 0} in 3 days · {st?.major ?? 0} major{c?.region ? ` · ${c.region}` : ''}</p>
+        {canEdit && (
+          <ZonePanel
+            embedded
+            z={{ key, name: title, color: zoneColor, opacity: style?.opacity, minReports: style?.minReports, count: st?.total ?? 0, approx: true }}
+            list={[]} zoneStyles={zoneStyles} canEdit={canEdit} pick={pick} close={close}
+          />
+        )}
         <Tabs names={c ? ['Events', 'About'] : ['Events']}>
           {(t) => t === 'Events' ? <EventList list={list} pick={pick} /> : <WikiCard q={c!.wiki} />}
         </Tabs>
@@ -197,22 +361,8 @@ export default function Sheet({ sel, events, power, close, pick }: Props) {
     );
   } else {
     const z = sel.props;
-    const hidden = new Set(['name', 'description', 'color', 'count', 'admin', 'approx', 'key']);
-    const extra = Object.entries(z).filter(([k, v]) => !hidden.has(k) && v !== '' && v !== null);
     const list = z.admin ? [] : events.filter((e) => (conflictFor(e)?.id ?? e.conflict) === z.key);
-    body = (
-      <>
-        <h3><span style={{ color: String(z.color) }}>■</span> {String(z.name)}</h3>
-        {z.admin ? (
-          <p className="muted">Control / territory zone</p>
-        ) : (
-          <p className="muted">Area of reported activity: {String(z.count)} reports in the last 72 hours. Shows where events are happening, not who controls the ground.</p>
-        )}
-        {!!z.description && <p>{String(z.description)}</p>}
-        {extra.map(([k, v]) => <div key={k} className="stat"><span>{k.replace(/[_-]/g, ' ')}</span><b>{String(v)}</b></div>)}
-        {list.length > 0 && <EventList list={list} pick={pick} />}
-      </>
-    );
+    body = <ZonePanel z={z} list={list} zoneStyles={zoneStyles} canEdit={canEdit} pick={pick} close={close} />;
   }
 
   return (

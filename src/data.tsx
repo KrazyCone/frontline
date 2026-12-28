@@ -1,10 +1,10 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { collection, doc, limit, onSnapshot, orderBy, query, where } from 'firebase/firestore';
 import { db } from './firebase';
-import type { Ev, Plane, Quote, Summary, Vessel, Word, Zone } from './types';
+import type { Ev, Plane, Quote, Summary, Vessel, Word, Zone, ZoneStyle } from './types';
 
 type Data = {
-  events: Ev[]; vessels: Vessel[]; planes: Plane[]; quotes: Quote[]; words: Word[]; zones: Zone[];
+  events: Ev[]; vessels: Vessel[]; planes: Plane[]; quotes: Quote[]; words: Word[]; zones: Zone[]; zoneStyles: ZoneStyle[];
   latest?: Summary; err: string;
 };
 const Ctx = createContext<Data>(null as never);
@@ -12,7 +12,7 @@ export const useData = () => useContext(Ctx);
 
 /** One set of live Firestore listeners shared by every tab. */
 export function DataProvider({ children }: { children: ReactNode }) {
-  const [d, setD] = useState<Data>({ events: [], vessels: [], planes: [], quotes: [], words: [], zones: [], err: '' });
+  const [d, setD] = useState<Data>({ events: [], vessels: [], planes: [], quotes: [], words: [], zones: [], zoneStyles: [], err: '' });
   useEffect(() => {
     const set = (p: Partial<Data>) => setD((x) => ({ ...x, ...p }));
     // Name the failing source so a permissions or index problem is easy to pin down.
@@ -26,6 +26,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       onSnapshot(doc(db, 'markets', 'latest'), (s) => set({ quotes: s.data()?.items ?? [] }), err('markets')),
       onSnapshot(doc(db, 'markets', 'keywords'), (s) => set({ words: s.data()?.items ?? [] }), err('keywords')),
       onSnapshot(collection(db, 'zones'), (s) => set({ zones: s.docs.map((x) => ({ id: x.id, ...x.data() }) as Zone) }), err('zones')),
+      onSnapshot(collection(db, 'zoneStyles'), (s) => set({ zoneStyles: s.docs.map((x) => ({ id: x.id, ...x.data() }) as ZoneStyle) }), err('zoneStyles')),
       onSnapshot(query(collection(db, 'summaries'), orderBy('ts', 'desc'), limit(1)),
         (s) => set({ latest: s.docs[0]?.data() as Summary | undefined }), err('summaries')),
     ];

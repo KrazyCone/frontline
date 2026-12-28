@@ -2,7 +2,7 @@ import { addDoc, collection, deleteDoc, doc } from 'firebase/firestore';
 import { signOut, type User } from 'firebase/auth';
 import { useState, type FormEvent } from 'react';
 import { useData } from '../data';
-import { ADMIN_EMAIL, auth, db } from '../firebase';
+import { auth, db, isAdminEmail } from '../firebase';
 import { usePrefs } from '../lib/prefs';
 
 export default function Settings({ user }: { user: User }) {
@@ -10,6 +10,7 @@ export default function Settings({ user }: { user: User }) {
   return (
     <>
       <h2>Settings</h2>
+      {isAdminEmail(user.email) && <Admin />}
       <label className="field">Theme
         <select value={pref} onChange={(e) => setPref(e.target.value as never)}>
           <option value="auto">Automatic (match device)</option>
@@ -19,7 +20,6 @@ export default function Settings({ user }: { user: User }) {
       </label>
       <p className="muted">Signed in as {user.email}</p>
       <button onClick={() => signOut(auth)}>Sign out</button>
-      {ADMIN_EMAIL && user.email === ADMIN_EMAIL && <Admin />}
     </>
   );
 }
@@ -59,6 +59,7 @@ function Admin() {
   return (
     <section className="admin">
       <h3>Admin</h3>
+      <p className="muted">To edit a zone: open the Map, tap the zone, then tap <b>Edit zone</b>. Automatic zones keep updating from the news. You can rename them, recolor them, change fill opacity and the report threshold, or reset them to automatic defaults.</p>
       {msg && <p className="accent">{msg}</p>}
       <form onSubmit={addEvent}>
         <h4>Post an event</h4>

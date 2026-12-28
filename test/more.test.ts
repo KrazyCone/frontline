@@ -63,6 +63,8 @@ test('events map to the right listed conflict', () => {
   assert.equal(f('South Sudan'), 'south-sudan');
   assert.equal(f('Sudan', 'x', 'Sudan civil war'), 'sudan');
   assert.equal(f('Democratic Republic of Congo', 'x', 'M23 offensive'), 'drc');
+  assert.equal(f('Cuba', 'US strikes on Havana', 'US-Cuba conflict'), 'cuba');
+  assert.equal(f('United States', 'US strikes Cuba', 'US-Cuba strikes'), 'cuba');
   assert.equal(f('Atlantis'), undefined);
   assert.equal(new Set(CONFLICTS.map((c) => c.id)).size, CONFLICTS.length);
 });
@@ -99,7 +101,7 @@ test('plant csv is read by column name and grouped by country and fuel', () => {
   assert.throws(() => readPlants('country,name\nUKR,x'), /capacity_mw/);
 });
 
-test('admin zones keep each feature\'s own name, description, colour and extra fields', () => {
+test('admin zones use the saved doc name, description and colour and keep extra fields', () => {
   const fc = {
     type: 'FeatureCollection',
     features: [
@@ -107,11 +109,23 @@ test('admin zones keep each feature\'s own name, description, colour and extra f
       { type: 'Feature', properties: { stroke: 'not a colour!' }, geometry: { type: 'Polygon', coordinates: [[[0, 0], [1, 0], [1, 1], [0, 0]]] } },
     ],
   };
-  const [a, b] = adminZones([{ id: 'z', name: 'Fallback', color: '#ff0000', description: 'Doc text', geojson: JSON.stringify(fc) }]);
+  const [a, b] = adminZones([{ id: 'z', name: 'Fallback', color: '#ff0000', description: 'Doc text', opacity: 0.5, geojson: JSON.stringify(fc) }]);
   const pa = a.properties as Record<string, unknown>, pb = b.properties as Record<string, unknown>;
-  assert.deepEqual([pa.name, pa.description, pa.color, pa.controlled_by, pa.admin], ['Donbas', 'Contested front', '#00ff00', 'Russia', true]);
+  assert.deepEqual([pa.name, pa.description, pa.color, pa.zoneId, pa.controlled_by, pa.admin, pa.opacity], ['Fallback', 'Doc text', '#ff0000', 'z', 'Russia', true, 0.5]);
   assert.equal('nested' in pa, false);
-  assert.deepEqual([pb.name, pb.description, pb.color], ['Fallback', 'Doc text', '#ff0000']);
+  assert.deepEqual([pb.name, pb.description, pb.color, pb.opacity], ['Fallback', 'Doc text', '#ff0000', 0.5]);
+});
+
+test('automatic zones accept admin name, colour, opacity and minimum report overrides', () => {
+  const now = Date.now();
+  const one = ev(1);
+  const key = () => ({ key: 'ukraine', name: 'Eastern front', color: '#00ff88', opacity: 0.4, minReports: 1 });
+  const z = activityZones([one], now, key);
+  assert.equal(z.features.length, 1);
+  const p = z.features[0].properties as Record<string, unknown>;
+  assert.deepEqual([p.key, p.name, p.color, p.opacity, p.minReports, p.count], ['ukraine', 'Eastern front', '#00ff88', 0.4, 1, 1]);
+  assert.equal(activityZones([one], now).features.length, 0);
+  assert.equal(activityZones([one], now, () => ({ key: 'ukraine', name: 'x', color: '#fff', minReports: 5 })).features.length, 0);
 });
 
 test('icons: event, aircraft and vessel kinds', () => {

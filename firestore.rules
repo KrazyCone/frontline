@@ -13,7 +13,8 @@ service cloud.firestore {
     match /{document=**} {
       allow read: if request.auth != null;
     }
-    match /events/{id} { allow write: if isAdmin(); }
-    match /zones/{id}  { allow write: if isAdmin(); }
+    match /events/{id}     { allow write: if isAdmin(); }
+    match /zones/{id}      { allow write: if isAdmin(); }
+    match /zoneStyles/{id} { allow write: if isAdmin(); }
   }
 }

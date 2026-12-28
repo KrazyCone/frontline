@@ -17,14 +17,19 @@ const FEEDS = [
   'https://feeds.npr.org/1004/rss.xml',
   'https://news.un.org/feed/subscribe/en/news/all/rss.xml',
   'https://feeds.skynews.com/feeds/rss/world.xml',
+  'https://www.cbsnews.com/latest/rss/world',
+  'https://feeds.nbcnews.com/nbcnews/public/world',
+  'https://abcnews.go.com/abcnews/internationalheadlines',
 ];
 // Trusted news accounts, read from Bluesky because reading X (Twitter) now costs money per post.
 // A wrong or renamed handle just logs a warning; add or remove handles here.
-const BSKY = ['apnews.com', 'reuters.com', 'aljazeera.com', 'nytimes.com', 'theguardian.com', 'washingtonpost.com', 'bellingcat.com', 'npr.org', 'france24.com'];
+const BSKY = ['apnews.com', 'reuters.com', 'aljazeera.com', 'nytimes.com', 'theguardian.com', 'washingtonpost.com', 'bellingcat.com', 'npr.org', 'france24.com', 'cbsnews.com', 'nbcnews.com', 'cnn.com', 'usatoday.com'];
 const GDELT =
   'https://api.gdeltproject.org/api/v2/doc/doc?query=' +
-  encodeURIComponent('(war OR airstrike OR missile OR ceasefire OR shelling) sourcelang:english') +
+  encodeURIComponent('(war OR airstrike OR airstrikes OR strike OR strikes OR attack OR missile OR ceasefire OR shelling OR invasion) sourcelang:english') +
   '&mode=artlist&maxrecords=60&format=json&timespan=2h';
+// Headlines with these words go through Gemini first, so a breaking major strike is not stuck behind feature stories.
+const MAJOR_STORY_RE = /\b(strikes?|airstrikes?|invasion|invades?|declares? war|major (?:attack|strike|escalation|offensive)|military (?:strike|attack|operation)|explosions?|killed|mass casualties|ceasefire)\b/i;
 
 const get = async (u: string) => {
   const r = await fetch(u, { headers: { 'user-agent': 'Frontline/1.0 (news aggregator)' } });
@@ -32,17 +37,17 @@ const get = async (u: string) => {
   return r;
 };
 
-const PROMPT = `You triage news headlines for a global conflict and energy tracker. For each numbered headline decide whether it reports (a) a specific armed-conflict event (attack, strike, clash, shelling, military movement, ceasefire news) or (b) a blackout, major power outage, or damage to power plants, substations or the electricity grid anywhere in the world (war, storm, sabotage or technical failure).
+const PROMPT = `You triage news headlines for a global conflict and energy tracker. For each numbered headline decide whether it reports (a) a specific armed-conflict event (attack, strike, clash, shelling, military movement, invasion, explosions, casualties, ceasefire news) or (b) a blackout, major power outage, or damage to power plants, substations or the electricity grid anywhere in the world (war, storm, sabotage or technical failure).
 Return a JSON array with one object per headline: {"i":number,"relevant":boolean,"lat":number,"lon":number,"country":string,"conflict":string,"type":"airstrike"|"battle"|"explosion"|"shelling"|"naval"|"ceasefire"|"civilians"|"protest"|"other","severity":1|2|3,"power":boolean,"summary":string}.
-lat/lon = best estimate of where it happened (use the named city, else the capital). country = common English name. conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war"; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation, 2 notable, 1 minor. If not relevant, set relevant false and use 0 / "" for the rest.
+lat/lon = the place where the event happened (for a strike or attack, the target location, not the attacker's capital). Use the named city, else the capital of the country where it happened. country = the country where it happened (common English name). conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war", "US-Cuba conflict"; keep the same name for the same conflict across headlines; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation such as one country launching military strikes on another; 2 notable; 1 minor. Mark a major military strike, invasion, or attack relevant even if the headline says details are still emerging or it is a live update. If not relevant, set relevant false and use 0 / "" for the rest.
 Headlines in any language other than English are never relevant: set relevant false for them.
 Headlines:
 `;
 
-// A report needs a place and a country, plus either a conflict name or the power flag.
+// A report needs a place and a country. A missing conflict name is filled in from the country below.
 const valid = (o: any) =>
   Number.isFinite(o.lat) && Number.isFinite(o.lon) && Math.abs(o.lat) <= 90 && Math.abs(o.lon) <= 180 &&
-  !(o.lat === 0 && o.lon === 0) && !!o.country && (!!o.conflict || o.power === true);
+  !(o.lat === 0 && o.lon === 0) && !!String(o.country ?? '').trim();
 
 async function news() {
   const results = await Promise.allSettled([
@@ -63,7 +68,9 @@ async function news() {
 
   // One small doc remembers recent ids so we don't re-bill Gemini or re-read Firestore for old headlines.
   const seenRef = db.doc('meta/seen');
-  const seen = new Set<string>((await seenRef.get()).data()?.ids ?? []);
+  const seenDoc = (await seenRef.get()).data();
+  const seen = new Set<string>((seenDoc?.ids ?? []) as string[]);
+  const tries: Record<string, number> = { ...(seenDoc?.tries ?? {}) };
   const fresh = new Map<string, Item>();
   for (const it of items) {
     if (!isEnglish(it.title) || (!CONFLICT_RE.test(it.title) && !POWER_RE.test(it.title))) continue;
@@ -72,39 +79,66 @@ async function news() {
   }
   // One Gemini batch per run. At one run every 5 minutes that is at most 288 calls/day, leaving room in
   // Gemini's free tier (~500 requests/day) for the daily summary and aircraft type names.
-  const todo = [...fresh].sort((a, b) => b[1].ts - a[1].ts).slice(0, 30);
+  const todo = [...fresh]
+    .sort((a, b) => Number(MAJOR_STORY_RE.test(b[1].title)) - Number(MAJOR_STORY_RE.test(a[1].title)) || b[1].ts - a[1].ts)
+    .slice(0, 30);
   const done: string[] = [];
+  const attempted = new Set<string>();
+  let written = 0;
   try {
     for (let i = 0; i < todo.length; i += 30) {
       const batch = todo.slice(i, i + 30);
       const out = await gemini(PROMPT + batch.map(([, it], n) => `${n}. ${it.title} - ${(it.summary ?? '').slice(0, 200)}`).join('\n'));
       if (!Array.isArray(out)) throw new Error('Gemini did not return an array');
+      for (const [id] of batch) attempted.add(id);
+      const handled = new Set<number>();
       const w = db.batch();
       for (const o of out) {
-        const [id, it] = batch[o.i] ?? [];
-        if (!it || !o.relevant || !valid(o)) continue;
+        if (!o || !Number.isInteger(o.i) || !batch[o.i] || handled.has(o.i)) continue;
+        handled.add(o.i);
+        const [id, it] = batch[o.i];
+        if (!o.relevant || !valid(o)) continue;
+        const country = String(o.country).trim();
+        const power = o.power === true;
+        const conflict = String(o.conflict ?? '').trim() || (power ? '' : `${country} conflict`);
         w.set(db.collection('events').doc(id), {
           title: it.title,
           summary: String(o.summary ?? ''),
           lat: o.lat,
           lon: o.lon,
-          country: String(o.country),
-          conflict: String(o.conflict ?? ''),
-          power: o.power === true,
+          country,
+          conflict,
+          power,
           type: String(o.type ?? 'other'),
           severity: [1, 2, 3].includes(o.severity) ? o.severity : 1,
           source: it.source ?? new URL(it.url).hostname.replace(/^www\./, ''),
           url: it.url,
           ts: it.ts,
         });
+        written++;
       }
       await w.commit();
-      done.push(...batch.map(([id]) => id));
+      // Mark only headlines Gemini actually answered. A skipped answer is retried next run.
+      done.push(...batch.filter((_, n) => handled.has(n)).map(([id]) => id));
     }
   } finally {
-    if (done.length) await seenRef.set({ ids: [...seen, ...done].slice(-2000) });
+    if (attempted.size) {
+      const next = { ...tries };
+      for (const id of attempted) {
+        if (done.includes(id)) delete next[id];
+        else next[id] = (next[id] ?? 0) + 1;
+      }
+      // After two skipped answers, mark the headline seen so one bad batch cannot block the queue.
+      for (const [id, n] of Object.entries(next)) {
+        if (n >= 2) {
+          done.push(id);
+          delete next[id];
+        }
+      }
+      await seenRef.set({ ids: [...seen, ...done].slice(-2000), tries: next });
+    }
   }
-  console.log(`news: ${done.length} headlines triaged`);
+  console.log(`news: ${done.length} headlines triaged, ${written} events saved`);
 }
 
 async function acled() {

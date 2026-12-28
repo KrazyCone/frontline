@@ -46,6 +46,7 @@ export const CONFLICTS: Conflict[] = [
   c('afghanistan', 'Afghanistan', 'Asia', 66, 34, 5, ['Afghanistan'], ['AFG'], /\b(afghan\w*|taliban)\b/i, 'Afghanistan Taliban conflict ISIS-K'),
   c('kashmir', 'India–Pakistan / Kashmir', 'Asia', 75, 34, 5.4, [], ['IND', 'PAK'], /kashmir|\bindia\b.*\bpakistan\b|\bpakistan\b.*\bindia\b/i, 'Kashmir conflict'),
   c('pakistan', 'Pakistan insurgencies', 'Asia', 68, 30.5, 5, ['Pakistan'], ['PAK'], /\b(pakistan\w*|balochistan|khyber|ttp)\b/i, 'Insurgency in Khyber Pakhtunkhwa'),
+  c('cuba', 'US–Cuba conflict', 'Americas', -82.37, 23.13, 6.4, ['Cuba'], ['CUB'], /\b(cuba\w*|havana|guant[aá]namo)\b/i, '2026 United States strikes on Cuba'),
   c('mexico', 'Mexican drug war', 'Americas', -102, 23.5, 4.2, ['Mexico'], ['MEX'], /\b(mexic\w*|cartels?)\b/i, 'Mexican drug war'),
   c('colombia', 'Colombian conflict', 'Americas', -73, 4.5, 4.8, ['Colombia'], ['COL'], /\bcolombia\w*/i, 'Colombian conflict'),
   c('venezuela', 'Venezuela', 'Americas', -66, 7, 4.8, ['Venezuela'], ['VEN'], /\bvenezuela\w*/i, 'Venezuelan crisis'),

@@ -20,7 +20,9 @@ export type Vessel = { mmsi: number; name: string; lat: number; lon: number; nav
 export type Quote = { sym: string; label: string; group: string; price: number; pct: number };
 export type Word = { word: string; count: number };
 export type Summary = { ts: number; overall: string; conflicts: { name: string; text: string }[] };
-export type Zone = { id: string; name: string; color: string; geojson: string; description?: string };
+export type Zone = { id: string; name: string; color: string; geojson: string; description?: string; opacity?: number };
+/** Admin changes to an automatic activity zone. `key` is a conflict id or a conflict name from the news. */
+export type ZoneStyle = { id: string; key: string; name?: string; color?: string; opacity?: number; minReports?: number };
 /**
  * Electricity facts for one country. access/kwh/loss come from the World Bank (yr = the year each value is from);
  * mw/mix are installed megawatts (total and per fuel group) summed from the plant database.
