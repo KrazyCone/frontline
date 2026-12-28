@@ -321,12 +321,13 @@ export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, 
   } else if (sel.kind === 'event') {
     const e = sel.e;
     const c = conflictFor(e);
+    const conflictName = c ? zoneStyles.find((s) => s.key === c.id)?.name?.trim() || c.name : '';
     body = (
       <>
         <h3>{e.title}</h3>
         <p className="muted">{EVENT_LABEL[eventKind(e.type, e.power)]} · {e.country} · {e.source} · {agoText(e.ts)}</p>
         {e.summary && <p>{e.summary}</p>}
-        {c && <button onClick={() => pick({ kind: 'conflict', id: c.id }, { lon: c.lon, lat: c.lat, zoom: c.zoom })}>More on {c.name}</button>}{' '}
+        {c && <button onClick={() => pick({ kind: 'conflict', id: c.id }, { lon: c.lon, lat: c.lat, zoom: c.zoom })}>More on {conflictName}</button>}{' '}
         {e.url && <a href={e.url} target="_blank" rel="noreferrer">Source ↗</a>}
       </>
     );
