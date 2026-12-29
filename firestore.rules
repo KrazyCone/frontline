@@ -8,14 +8,34 @@ service cloud.firestore {
         && request.auth.token.email_verified == true
         && request.auth.token.email == 'stonkle21@gmail.com'; // <- admin Google email
     }
-
-    // Any signed-in Google user can read everything. To make the app public, use `allow read: if true;`.
-    match /{document=**} {
-      allow read: if request.auth != null;
+    function signedIn() {
+      return request.auth != null;
     }
-    match /events/{id}     { allow write: if isAdmin(); }
-    match /zones/{id}      { allow write: if isAdmin(); }
-    match /zoneStyles/{id} { allow write: if isAdmin(); }
-    match /config/{id}    { allow write: if isAdmin(); }
+
+    // Any signed-in Google user can read the map, news, tracking and summaries.
+    match /events/{id}     { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /zones/{id}      { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /zoneStyles/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /vessels/{id}    { allow read: if signedIn(); }
+    match /planes/{id}     { allow read: if signedIn(); }
+    match /markets/{id}    { allow read: if signedIn(); }
+    match /airspace/{id}   { allow read: if signedIn(); }
+    match /strikes/{id}    { allow read: if signedIn(); }
+    match /invasion/{id}   { allow read: if signedIn(); }
+    match /summaries/{id}  { allow read: if signedIn(); }
+
+    // App config is readable by signed-in users, except the push private key (admins only).
+    match /config/{id}     { allow read: if signedIn() && id != 'push'; allow write: if isAdmin(); }
+    match /config/push     { allow read: if isAdmin(); }
+
+    // Nuclear alerts: every signed-in user sees the active alert and can press OK to stop the repeat.
+    match /alerts/{id}     { allow read: if signedIn(); allow update: if signedIn(); }
+
+    // Push subscriptions: each signed-in user manages only their own devices.
+    match /pushSubs/{id} {
+      allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
+    }
   }
 }

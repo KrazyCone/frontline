@@ -5,6 +5,11 @@ import './styles.css';
 
 createRoot(document.getElementById('root')!).render(<App />);
 
+// Service worker: shows phone notifications when the app is closed and opens the app when one is tapped.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('/sw.js').catch((e) => console.warn('service worker:', e));
+}
+
 // A phone home-screen app can keep an old build open for days. Check for a newer build when the app
 // becomes visible and every few minutes, then reload once so new labels and fixes appear.
 const entry = document.querySelector<HTMLScriptElement>('script[type="module"][src]')?.getAttribute('src');

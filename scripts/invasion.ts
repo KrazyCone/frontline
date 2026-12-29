@@ -1,4 +1,4 @@
-// Every 30 minutes: scrape targeted web news searches, add live aircraft/ship data, and ask Gemini
+// Every 2 hours: scrape targeted web news searches, add live aircraft/ship data, and ask Gemini
 // for the chance that a US ground invasion of Cuba begins in the next 12 hours, 24 hours and 3 days.
 import { db, gemini, geminiSearch } from './lib';
 import { cleanWebItems, describeRegion, isRiskDue, normalizeRisk, parseRiskJson, summarizeKeyWest, type WebItem } from '../src/lib/invasion';

@@ -1,6 +1,7 @@
 import { addDoc, collection, deleteDoc, doc, setDoc } from 'firebase/firestore';
 import { signOut, type User } from 'firebase/auth';
 import { useEffect, useState, type FormEvent } from 'react';
+import Notifications, { NukeSim, PushSetup } from '../components/Notifications';
 import { useData } from '../data';
 import { auth, db, isAdminEmail } from '../firebase';
 import { MAX_EXPIRY_HOURS, MIN_EXPIRY_HOURS, expiryLabel, normalizeExpiryHours } from '../lib/cuba';
@@ -11,7 +12,8 @@ export default function Settings({ user }: { user: User }) {
   return (
     <>
       <h2>Settings</h2>
-      {isAdminEmail(user.email) && <Admin />}
+      <Notifications user={user} />
+      {isAdminEmail(user.email) && <Admin user={user} />}
       <label className="field">Theme
         <select value={pref} onChange={(e) => setPref(e.target.value as never)}>
           <option value="auto">Automatic (match device)</option>
@@ -66,7 +68,7 @@ function ExpiryForm() {
   );
 }
 
-function Admin() {
+function Admin({ user }: { user: User }) {
   const { zones } = useData();
   const [msg, setMsg] = useState('');
 
@@ -102,6 +104,8 @@ function Admin() {
       <p className="muted">To edit a zone: open the Map, tap the zone, then tap <b>Edit zone</b>. Automatic zones keep updating from the news. You can rename them, recolor them, change fill opacity and the report threshold, or reset them to automatic defaults.</p>
       {msg && <p className="accent">{msg}</p>}
       <ExpiryForm />
+      <NukeSim />
+      <PushSetup user={user} />
       <form onSubmit={addEvent}>
         <h4>Post an event</h4>
         <input name="title" placeholder="Headline" required />

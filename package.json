@@ -10,6 +10,7 @@
     "ingest": "tsx scripts/ingest.ts",
     "ingest:news": "tsx scripts/ingest.ts news",
     "ingest:tracking": "tsx scripts/ingest.ts tracking",
+    "alerts": "tsx scripts/alerts.ts",
     "summarize": "tsx scripts/summarize.ts",
     "deploy:rules": "tsx scripts/deploy-rules.ts",
     "typecheck": "tsc --noEmit"
@@ -20,12 +21,14 @@
     "firebase": "latest",
     "maplibre-gl": "latest",
     "react": "^19",
-    "react-dom": "^19"
+    "react-dom": "^19",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "@types/node": "latest",
     "@types/react": "latest",
     "@types/react-dom": "latest",
+    "@types/web-push": "^3.6.4",
     "@vitejs/plugin-react": "latest",
     "firebase-admin": "latest",
     "tsx": "^4",

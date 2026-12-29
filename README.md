@@ -15,7 +15,10 @@ Frontline pulls in news from trusted outlets, uses AI to work out *where* each s
 - **Home feed** of the most active conflicts and the latest headlines.
 - **Markets.** Defense stocks, oil, gas, gold and key currencies, plus the words that keep showing up in the news.
 - **World tension index** along the bottom of the map: 0 means world peace and 100 means an all-out world war. Each conflict active in the last 24 hours counts once, however many reports it gets: minor reports add a little, major escalation adds more. It comes with a 48-hour trend line. A rough estimate, not a scientific measure.
-- **Live replay.** Press play to fly through the newest events one by one.
+- **Live replay.** Press play to fly through the newest events one by one, with pause and a 0.25x to 2x speed slider.
+- **Phone notifications** (Settings → Notifications): new strikes on the US and Cuba, new strikes in the rest of the world, and a ground invasion of Cuba or the USA. Add Frontline to your Home Screen first; on iPhone notifications work only in the Home Screen app.
+- **Nuclear alert.** If a report says a nuclear weapon was launched or hit somewhere, every device with notifications gets 3 notifications in a row, then 1 every 30 seconds until someone presses **OK** in the app. The map shows an animated mushroom cloud where the report said it hit. The admin can run an example from Settings → Admin on that device only (20 seconds after pressing the button).
+- **US–Cuba ground invasion risk card**, checked every 2 hours.
 - **Search the globe** for a place, a conflict, an aircraft callsign or a ship name.
 - **English-language reports only.** Other-language headlines are filtered out before they reach the map.
 - **Light and dark themes**, automatic by default.
@@ -57,6 +60,7 @@ There is no server to run. GitHub jobs, started on time by the free Cloudflare W
 Frontline is an informational tool, not a source of record, and **not for safety-critical decisions**.
 
 - **Locations and event types are worked out by AI** from headlines and can be wrong. Always open the source link for anything that matters.
+- **Notifications come from those AI-classified headlines**, not from official warning systems. A nuclear alert is a report in the news, not a government warning; in a real emergency, follow official instructions.
 - **"Real time" means roughly every 5 to 15 minutes.** News is checked about every 5 minutes; ships, aircraft and markets every 15 minutes. GitHub's own timer can run hours late, so a free Cloudflare Worker starts the jobs on time. If that Worker stops, the backup schedule on GitHub can be hours late.
 - **Aircraft and ships are partial.** Aircraft come from volunteer receivers and only those flagged military appear. Warships often switch their tracking off, so many never show up.
 - **Activity zones** are shaded areas where recent reports cluster. They show where news is happening, **not who controls the ground.**
@@ -66,7 +70,7 @@ Frontline is an informational tool, not a source of record, and **not for safety
 
 ## Privacy
 
-You sign in with Google through Firebase Authentication. Frontline keeps your theme choice in your own browser only. It does not show ads or sell data. The map loads tiles from CARTO, borders from jsDelivr and descriptions from Wikipedia, and place search uses OpenStreetMap's Nominatim, so those services see your IP address like any website you visit.
+You sign in with Google through Firebase Authentication. Frontline keeps your theme choice in your own browser only. If you turn on notifications, your browser's push address and your three alert switches are stored in Firestore so the news jobs can send alerts; turn notifications off to delete them. It does not show ads or sell data. The map loads tiles from CARTO, borders from jsDelivr and descriptions from Wikipedia, and place search uses OpenStreetMap's Nominatim, so those services see your IP address like any website you visit.
 
 ## Project layout
 

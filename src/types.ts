@@ -25,7 +25,7 @@ export type Strike = {
   firstTs: number;
   expiresAt: number;
 };
-/** One time-window estimate from the 30-minute AI ground-invasion risk check. p is 0-100. */
+/** One time-window estimate from the two-hour AI ground-invasion risk check. p is 0-100. */
 export type RiskHorizon = { p: number; why: string };
 /** Likelihood that a US ground invasion of Cuba starts in the next 12 hours, 24 hours or 3 days. */
 export type InvasionRisk = {
@@ -38,6 +38,21 @@ export type InvasionRisk = {
   /** False only when the web search failed and the estimate used live data alone. */
   web: boolean;
   model?: string;
+};
+/** A nuclear strike report that shows the full-screen alert and the mushroom cloud. `sim` is the admin-only test. */
+export type NuclearAlert = {
+  id: string;
+  kind: 'nuclear';
+  ts: number;
+  title: string;
+  summary?: string;
+  place?: string;
+  country?: string;
+  lat: number;
+  lon: number;
+  source?: string;
+  url?: string;
+  sim?: boolean;
 };
 export type Plane = { hex: string; flight?: string; t?: string; desc?: string; lat: number; lon: number; alt?: number; trk?: number };
 export type Vessel = { mmsi: number; name: string; lat: number; lon: number; navy: boolean; hdg?: number; kind?: string };

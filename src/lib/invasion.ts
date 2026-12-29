@@ -14,9 +14,9 @@ export function riskLevel(p: number): RiskLevel {
 }
 export const RISK_LABEL: Record<RiskLevel, string> = { low: 'Low', guarded: 'Guarded', elevated: 'Elevated', high: 'High', severe: 'Severe' };
 
-/** A new half-hour slot makes a new check due. Ingest ticks every 5 minutes, so checks land about every 30 minutes. */
+/** A new two-hour slot makes a new check due. Ingest ticks every 5 minutes, so checks land just after every even hour. */
 export function isRiskDue(lastTs: number, now = Date.now()) {
-  const slot = 30 * 60 * 1000;
+  const slot = 2 * 60 * 60 * 1000;
   return !lastTs || Math.floor(now / slot) > Math.floor(lastTs / slot);
 }
 

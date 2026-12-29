@@ -423,11 +423,14 @@ test('invasion risk card cycles 12 hours, 24 hours and 3 days and maps levels', 
   assert.equal(RISK_LABEL.severe, 'Severe');
 });
 
-test('invasion risk scan is due once in each half-hour slot', () => {
-  const t = Date.parse('2026-12-28T19:00:00Z');
+test('invasion risk scan is due once in each two-hour slot', () => {
+  const t = Date.parse('2026-12-28T19:00:00Z'); // 19:00 UTC is inside the 18:00-20:00 slot
   assert.equal(isRiskDue(0, t), true);
-  assert.equal(isRiskDue(t + 5 * 60e3, t + 29 * 60e3), false);
-  assert.equal(isRiskDue(t + 5 * 60e3, t + 30 * 60e3), true);
+  assert.equal(isRiskDue(t + 5 * 60e3, t + 59 * 60e3), false); // still the same slot
+  assert.equal(isRiskDue(t + 5 * 60e3, t + 60 * 60e3), true); // 20:00 UTC starts a new slot
+  const last = Date.parse('2026-12-28T20:05:00Z');
+  assert.equal(isRiskDue(last, Date.parse('2026-12-28T21:59:00Z')), false);
+  assert.equal(isRiskDue(last, Date.parse('2026-12-28T22:00:00Z')), true);
 });
 
 test('Key West traffic and live regional data reach the AI prompt', () => {

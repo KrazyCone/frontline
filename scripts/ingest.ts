@@ -8,7 +8,8 @@ import type { Ev, Strike } from '../src/types';
 import { cubaLanding, cubaStrikes, inCuba, isCubaEvent, mergeStrikes, normalizeExpiryHours } from '../src/lib/cuba';
 import { placementFix, refineEventPlacement, refineStrikePlacement } from '../src/lib/place';
 import { Transient, db, gemini } from './lib';
-import { CONFLICT_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
+import { notifyEvents } from './notify';
+import { CONFLICT_RE, NUCLEAR_NEWS_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
 
 type Item = { title: string; url: string; summary?: string; ts: number; source?: string };
 
@@ -34,10 +35,10 @@ const GDELT =
   encodeURIComponent('(war OR airstrike OR airstrikes OR strike OR strikes OR attack OR missile OR ceasefire OR shelling OR invasion) sourcelang:english') +
   '&mode=artlist&maxrecords=60&format=json&timespan=2h';
 // Headlines with these words go through Gemini first, so a breaking major strike is not stuck behind feature stories.
-const MAJOR_STORY_RE = /\b(strikes?|airstrikes?|invasion|invades?|declares? war|major (?:attack|strike|escalation|offensive)|military (?:strike|attack|operation)|explosions?|killed|mass casualties|ceasefire)\b/i;
+const MAJOR_STORY_RE = /\b(strikes?|airstrikes?|invasion|invades?|declares? war|major (?:attack|strike|escalation|offensive)|military (?:strike|attack|operation)|explosions?|killed|mass casualties|ceasefire|nuclear|nukes?|atomic)\b/i;
 // Bump when the triage prompt changes. The next run then re-checks current feed items once,
 // so a major story missed by an older prompt still reaches the map.
-const PROMPT_VERSION = 2;
+const PROMPT_VERSION = 3;
 
 const get = async (u: string) => {
   const r = await fetch(u, { headers: { 'user-agent': 'Frontline/1.0 (news aggregator)' } });
@@ -47,7 +48,7 @@ const get = async (u: string) => {
 
 const PROMPT = `You triage news headlines for a global conflict and energy tracker. For each numbered headline decide whether it reports (a) a specific armed-conflict event (attack, strike, clash, shelling, military movement, invasion, explosions, casualties, ceasefire news) or (b) a blackout, major power outage, or damage to power plants, substations or the electricity grid anywhere in the world (war, storm, sabotage or technical failure).
 Return a JSON array with one object per headline: {"i":number,"relevant":boolean,"lat":number,"lon":number,"country":string,"conflict":string,"type":"airstrike"|"battle"|"explosion"|"shelling"|"naval"|"ceasefire"|"civilians"|"protest"|"other","severity":1|2|3,"power":boolean,"summary":string}.
-lat/lon = the exact place where the reported event happened, NOT where the article was written and NOT the attacker's capital. Rules: (1) For a strike, attack, bombing or explosion on Cuba, use the specific target named in the headline or summary (a port, harbor, shipyard, base, airport, refinery or city in Cuba). A strike on a Cuban port goes on that port. If the text only says "US strikes Cuba" and names no place, use Havana port (23.1383, -82.3556); never use Washington. (2) For a reaction, celebration, protest, vigil, statement, flight disruption or any event by American Cubans or Cuban Americans in the United States, use the US city where it happened and set country to "United States" (for example Miami or Hialeah, Florida = 25.76, -80.19); never place a US celebration or protest inside Cuba. US officials and politicians reacting or speaking about Cuba (Congress, Senate, House, White House, Pentagon) belong in Washington, D.C. (38.91, -77.04). (3) For all other events use the named city, else the capital of the country where it happened. country = the country where it happened (common English name). conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war", "US-Cuba conflict"; keep the same name for the same conflict across headlines; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation such as one country launching military strikes on another; 2 notable; 1 minor. Mark a major military strike, invasion, or attack relevant even if the headline says details are still emerging or it is a live update. If not relevant, set relevant false and use 0 / "" for the rest.
+lat/lon = the exact place where the reported event happened, NOT where the article was written and NOT the attacker's capital. Rules: (1) For a strike, attack, bombing or explosion on Cuba, use the specific target named in the headline or summary (a port, harbor, shipyard, base, airport, refinery or city in Cuba). A strike on a Cuban port goes on that port. If the text only says "US strikes Cuba" and names no place, use Havana port (23.1383, -82.3556); never use Washington. (2) For a reaction, celebration, protest, vigil, statement, flight disruption or any event by American Cubans or Cuban Americans in the United States, use the US city where it happened and set country to "United States" (for example Miami or Hialeah, Florida = 25.76, -80.19); never place a US celebration or protest inside Cuba. US officials and politicians reacting or speaking about Cuba (Congress, Senate, House, White House, Pentagon) belong in Washington, D.C. (38.91, -77.04). (3) For all other events use the named city, else the capital of the country where it happened. country = the country where it happened (common English name). conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war", "US-Cuba conflict"; keep the same name for the same conflict across headlines; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation such as one country launching military strikes on another; 2 notable; 1 minor. Mark a major military strike, invasion, or attack relevant even if the headline says details are still emerging or it is a live update. (4) If a report says a nuclear weapon was launched, used, detonated or hit somewhere, set relevant true, severity 3 and type "explosion", and put lat/lon on the target or hit place (for example New York City = 40.71, -74.01). Nuclear threats, tests, power plants and policy talks are not a nuclear strike. If not relevant, set relevant false and use 0 / "" for the rest.
 Headlines in any language other than English are never relevant: set relevant false for them.
 Headlines:
 `;
@@ -84,7 +85,7 @@ async function news() {
   const tries: Record<string, number> = upgraded ? {} : { ...(seenDoc?.tries ?? {}) };
   const fresh = new Map<string, Item>();
   for (const it of items) {
-    if (!isEnglish(it.title) || (!CONFLICT_RE.test(it.title) && !POWER_RE.test(it.title))) continue;
+    if (!isEnglish(it.title) || (!CONFLICT_RE.test(it.title) && !POWER_RE.test(it.title) && !NUCLEAR_NEWS_RE.test(it.title))) continue;
     const id = createHash('sha1').update(it.url).digest('hex').slice(0, 20);
     if (!seen.has(id)) fresh.set(id, it);
   }
@@ -163,6 +164,11 @@ async function news() {
     await updateStrikes(savedEvents);
   } catch (e) {
     console.error('strikes failed:', e);
+  }
+  try {
+    await notifyEvents(savedEvents);
+  } catch (e) {
+    console.error('notify failed:', e);
   }
   console.log(`news: ${done.length} headlines triaged, ${written} events saved`);
 }

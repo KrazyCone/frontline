@@ -1,9 +1,10 @@
 import { onAuthStateChanged, signInWithPopup, type User } from 'firebase/auth';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ErrorBoundary from './components/ErrorBoundary';
 import type { Sel } from './components/Sheet';
 import { DataProvider, useData } from './data';
 import { auth, isAdminEmail, provider } from './firebase';
+import { AlertsProvider, useAlerts } from './lib/alerts';
 import { PrefsProvider } from './lib/prefs';
 import CubaTab from './tabs/Cuba';
 import Home from './tabs/Home';
@@ -44,7 +45,9 @@ function Gate() {
     );
   return (
     <DataProvider>
-      <Shell user={user} />
+      <AlertsProvider>
+        <Shell user={user} />
+      </AlertsProvider>
     </DataProvider>
   );
 }
@@ -54,6 +57,16 @@ function Shell({ user }: { user: User }) {
   // A conflict tapped on Home: open the map tab, fly there and show its info panel.
   const [focus, setFocus] = useState<{ sel: Sel; n: number } | null>(null);
   const { err } = useData();
+  const { alert, ack } = useAlerts();
+  const seenAlert = useRef('');
+  // A new nuclear alert (or the admin test) opens the map so the mushroom cloud is in view.
+  useEffect(() => {
+    if (!alert) { seenAlert.current = ''; return; }
+    if (seenAlert.current !== alert.id) {
+      seenAlert.current = alert.id;
+      setTab('map');
+    }
+  }, [alert]);
   const go = (t: string, sel?: Sel) => {
     if (sel) setFocus((p) => ({ sel, n: (p?.n ?? 0) + 1 }));
     setTab(t as never);
@@ -61,6 +74,17 @@ function Shell({ user }: { user: User }) {
   return (
     <>
       {err && <div className="banner">Data error: {err}</div>}
+      {alert && (
+        <div className="nuke-alert" role="alertdialog" aria-live="assertive" aria-label={alert.sim ? 'Nuclear alert simulation' : 'Nuclear alert'}>
+          <div className="nuke-alert-box">
+            <small>☢ {alert.sim ? 'SIMULATION — EXAMPLE ONLY' : 'NUCLEAR ALERT'}</small>
+            <b>{alert.title}</b>
+            {alert.summary && <p>{alert.summary}</p>}
+            <span>{alert.place ? `${alert.place} · ` : ''}{alert.sim ? 'Admin test, not a real report' : 'Press OK to stop the repeated alerts'}</span>
+            <button className="nuke-ok" onClick={ack}>OK</button>
+          </div>
+        </div>
+      )}
       <main>
         <section className="tab" hidden={tab !== 'home'}><Home go={go} /></section>
         <section className="tab" hidden={tab !== 'summary'}><SummaryTab /></section>

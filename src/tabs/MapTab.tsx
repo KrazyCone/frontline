@@ -5,7 +5,9 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import Sheet, { type Sel } from '../components/Sheet';
 import { useData } from '../data';
+import { useAlerts } from '../lib/alerts';
 import { CONFLICTS, colorFor, conflictFor, conflictStats, levelOf, type Level } from '../lib/conflicts';
+import { drawNuclearCloud } from '../lib/nuke-cloud';
 import { dotsWithFrozenStrikes, expiryLabel } from '../lib/cuba';
 import { PLANE, addIcons } from '../lib/icons';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib/kinds';
@@ -134,8 +136,10 @@ function setView(m: maplibregl.Map, globe: boolean) {
 export default function MapTab({ active, canEdit = false, focus }: { active: boolean; canEdit?: boolean; focus?: { sel: Sel; n: number } | null }) {
   const { events, vessels, zones, planes, zoneStyles, strikes, expiryHours } = useData();
   const { theme } = usePrefs();
+  const { alert } = useAlerts();
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | undefined>(undefined);
+  const nuke = useRef<maplibregl.Marker | null>(null);
   const firstTheme = useRef(true);
   const clusterMarkers = useRef(new Map<string, maplibregl.Marker>());
   const hotMarkers = useRef<maplibregl.Marker[]>([]);
@@ -392,6 +396,32 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, focus]);
+
+  // Nuclear alert: a large animated mushroom cloud sits on the place reported hit until OK is pressed.
+  useEffect(() => {
+    nuke.current?.remove();
+    nuke.current = null;
+    const m = map.current;
+    if (!alert || !m) return;
+    const el = document.createElement('div');
+    el.className = 'nuke-cloud';
+    const cv = document.createElement('canvas');
+    const label = document.createElement('b');
+    label.textContent = alert.sim ? '☢ SIMULATED HIT' : '☢ NUCLEAR HIT REPORTED';
+    el.append(cv, label);
+    const stop = drawNuclearCloud(cv);
+    nuke.current = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([alert.lon, alert.lat]).addTo(m);
+    return () => { stop(); nuke.current?.remove(); nuke.current = null; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alert?.id]);
+  useEffect(() => {
+    if (!alert || !active) return;
+    const m = map.current;
+    if (!m) return;
+    m.resize();
+    m.flyTo({ center: [alert.lon, alert.lat], zoom: 5.5, essential: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alert?.id, active]);
 
   // Slow pulsing ring around the latest major events.
   useEffect(() => {
