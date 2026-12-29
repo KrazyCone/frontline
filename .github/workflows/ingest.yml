@@ -33,9 +33,10 @@ jobs:
           ACLED_PASSWORD: ${{ secrets.ACLED_PASSWORD }}
           DIAG: ${{ inputs.diag }}
           FORCE_RISK: ${{ inputs.risk }}
-      # If a nuclear alert is still not OK'd, repeat its push every 30 seconds for about 4 minutes.
-      # The next ingest run (every 5 minutes) continues the reminders until someone presses OK.
-      - name: Repeat nuclear alert reminders
+      # Watches for about 4 minutes: admin test requests (jobs/sim) are sent at their due time to that
+      # one device even when the app is closed, and a nuclear alert that is not OK'd repeats every
+      # 30 seconds. The next ingest run (every 5 minutes) picks up where this one stopped.
+      - name: Watch for alerts and admin tests
         if: always()
         run: npm run alerts
         env:

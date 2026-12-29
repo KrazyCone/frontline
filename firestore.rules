@@ -31,6 +31,16 @@ service cloud.firestore {
     // Nuclear alerts: every signed-in user sees the active alert and can press OK to stop the repeat.
     match /alerts/{id}     { allow read: if signedIn(); allow update: if signedIn(); }
 
+    // Admin test requests (a small queue the server reads): admin only.
+    match /jobs/{id}       { allow read, write: if isAdmin(); }
+
+    // Simulation alerts: only the device that asked for the test can read or dismiss its own alert.
+    match /simAlerts/{id} {
+      allow get: if signedIn() && (resource == null || resource.data.uid == request.auth.uid);
+      allow list: if false;
+      allow update, delete: if signedIn() && resource.data.uid == request.auth.uid;
+    }
+
     // Push subscriptions: each signed-in user manages only their own devices.
     match /pushSubs/{id} {
       allow read, delete: if signedIn() && resource.data.uid == request.auth.uid;

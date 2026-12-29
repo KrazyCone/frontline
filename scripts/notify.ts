@@ -9,7 +9,7 @@ import type { Ev } from '../src/types';
 import { db } from './lib';
 
 export type PushKeys = { publicKey: string; privateKey: string; subject: string };
-export type PushSub = { id: string; endpoint: string; keys: { p256dh: string; auth: string }; prefs?: Partial<NotifyPrefs> };
+export type PushSub = { id: string; uid?: string; endpoint: string; keys: { p256dh: string; auth: string }; prefs?: Partial<NotifyPrefs> };
 
 export const sleep = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
@@ -25,10 +25,21 @@ export async function getPushSubs(): Promise<PushSub[]> {
     const d = doc.data();
     if (!d?.endpoint || !d?.keys?.p256dh || !d?.keys?.auth) return [];
     return [{
-      id: doc.id, endpoint: String(d.endpoint), keys: { p256dh: String(d.keys.p256dh), auth: String(d.keys.auth) },
+      id: doc.id, uid: String(d.uid ?? ''), endpoint: String(d.endpoint), keys: { p256dh: String(d.keys.p256dh), auth: String(d.keys.auth) },
       prefs: (d.prefs ?? {}) as Partial<NotifyPrefs>,
     }];
   });
+}
+
+/** One phone's subscription, used to keep the admin's test alert on that device only. */
+export async function getPushSub(docId: string): Promise<PushSub | null> {
+  const snap = await db.doc(`pushSubs/${docId}`).get();
+  const d = snap.data();
+  if (!d?.endpoint || !d?.keys?.p256dh || !d?.keys?.auth) return null;
+  return {
+    id: snap.id, uid: String(d.uid ?? ''), endpoint: String(d.endpoint), keys: { p256dh: String(d.keys.p256dh), auth: String(d.keys.auth) },
+    prefs: (d.prefs ?? {}) as Partial<NotifyPrefs>,
+  };
 }
 
 /** Send one push message to a list of devices. Dead subscriptions (404/410) are deleted. */

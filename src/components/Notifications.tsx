@@ -118,6 +118,7 @@ export function NukeSim() {
       <p className="muted">
         Admin device only. 20 seconds after you press the button, this device gets an example alert: Russia launched a nuclear strike on New York City.
         It sends 3 notifications, then 1 every 30 seconds until you press OK, and shows the mushroom cloud on the map. No other phone gets it.
+        It still arrives if you close Frontline: the free server checks every few seconds while it is awake, so a closed-app test can come up to a minute or two late.
         Turn on notifications above to see the notifications.
       </p>
       <button className="nuke-sim-btn" onClick={simulate} disabled={simCountdown !== null}>

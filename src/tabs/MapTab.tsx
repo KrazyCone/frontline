@@ -419,7 +419,9 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
     const m = map.current;
     if (!m) return;
     m.resize();
-    m.flyTo({ center: [alert.lon, alert.lat], zoom: 5.5, essential: true });
+    // Leave room above the hit point for the tall cloud: the point sits lower on the screen, the cloud rises from it.
+    const top = Math.round(Math.min(330, (m.getContainer().clientHeight || window.innerHeight) * 0.36));
+    m.flyTo({ center: [alert.lon, alert.lat], zoom: 4.8, padding: { top, bottom: 0, left: 0, right: 0 }, essential: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alert?.id, active]);
 

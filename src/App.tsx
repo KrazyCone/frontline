@@ -45,7 +45,7 @@ function Gate() {
     );
   return (
     <DataProvider>
-      <AlertsProvider>
+      <AlertsProvider uid={user.uid}>
         <Shell user={user} />
       </AlertsProvider>
     </DataProvider>

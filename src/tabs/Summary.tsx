@@ -1,4 +1,4 @@
-import { collection, documentId, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
+import { collection, getDocs, limit, orderBy, query, where } from 'firebase/firestore';
 import { useEffect, useMemo, useState } from 'react';
 import { db } from '../firebase';
 import { EASTERN_TZ, hourId, next5pm, recent5pms } from '../lib/time';
@@ -14,15 +14,20 @@ export default function SummaryTab() {
 
   useEffect(() => {
     if (id in docs) return;
-    // GitHub's scheduler can run late or skip a day, so take the newest summary at or before this slot,
-    // as long as it was written within 12 hours of 5 PM.
-    getDocs(query(collection(db, 'summaries'), where(documentId(), '<=', id), orderBy(documentId(), 'desc'), limit(1)))
+    // GitHub's scheduler can run late or skip a day, so take the newest summary written no later than
+    // 12 hours after this 5 PM Eastern slot, as long as it is not older than 12 hours before the slot.
+    // Sorting by the summary time (not by the document id) uses the automatic single-field index.
+    const slot = slots[i].getTime();
+    getDocs(query(collection(db, 'summaries'), where('ts', '<=', slot + 12 * 36e5), orderBy('ts', 'desc'), limit(1)))
       .then((r) => {
         const s = r.docs[0]?.data() as Summary | undefined;
-        setDocs((d) => ({ ...d, [id]: s && Math.abs(slots[i].getTime() - s.ts) < 12 * 36e5 ? s : null }));
+        setDocs((d) => ({ ...d, [id]: s && Math.abs(slot - s.ts) < 12 * 36e5 ? s : null }));
       })
-      .catch(() => setDocs((d) => ({ ...d, [id]: null })));
-  }, [id, docs]);
+      .catch((e) => {
+        console.warn('summaries:', e);
+        setDocs((d) => ({ ...d, [id]: null }));
+      });
+  }, [id, docs, slots, i]);
 
   const s = docs[id];
   const fmt = (d: Date) => d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric', timeZone: EASTERN_TZ });
