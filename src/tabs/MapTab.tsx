@@ -7,7 +7,6 @@ import Sheet, { type Sel } from '../components/Sheet';
 import { useData } from '../data';
 import { useAlerts } from '../lib/alerts';
 import { CONFLICTS, colorFor, conflictFor, conflictStats, levelOf, type Level } from '../lib/conflicts';
-import { drawNuclearCloud } from '../lib/nuke-cloud';
 import { dotsWithFrozenStrikes, expiryLabel } from '../lib/cuba';
 import { PLANE, addIcons } from '../lib/icons';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib/kinds';
@@ -124,10 +123,12 @@ function setLimits(m: maplibregl.Map, globe: boolean) {
     m.setMinZoom(globe ? 1 : Math.max(1, Math.log2(Math.max(c.clientWidth, c.clientHeight) / 512) || 1));
   } catch (e) { console.warn('map limits:', e); }
 }
-function setView(m: maplibregl.Map, globe: boolean) {
+const ATMO = ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0];
+function setView(m: maplibregl.Map, globe: boolean, quietSky = false) {
   try { m.setProjection({ type: globe ? 'globe' : 'mercator' }); } catch (e) { console.warn('projection:', e); }
   try {
-    if (globe) m.setSky({ 'atmosphere-blend': ['interpolate', ['linear'], ['zoom'], 0, 1, 5, 1, 7, 0] } as never);
+    // While the 3D cloud is shown the sky glow is turned off, so it does not wash out the cloud.
+    if (globe) m.setSky({ 'atmosphere-blend': quietSky ? 0 : ATMO } as never);
     else m.setSky(undefined as never); // clear the globe atmosphere on the flat map
   } catch { /* sky is cosmetic */ }
   setLimits(m, globe);
@@ -139,7 +140,8 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
   const { alert } = useAlerts();
   const box = useRef<HTMLDivElement>(null);
   const map = useRef<maplibregl.Map | undefined>(undefined);
-  const nuke = useRef<maplibregl.Marker | null>(null);
+  const nuke = useRef<{ remove(): void } | null>(null);
+  const nukeTag = useRef<maplibregl.Marker | null>(null);
   const firstTheme = useRef(true);
   const clusterMarkers = useRef(new Map<string, maplibregl.Marker>());
   const hotMarkers = useRef<maplibregl.Marker[]>([]);
@@ -163,8 +165,8 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
   const playRef = useRef({ queue: [] as Ev[], i: 0, timer: 0 });
   const focusDone = useRef(0);
   // Map callbacks outlive renders, so they read the latest values from here.
-  const live = useRef({ events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe });
-  live.current = { events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe };
+  const live = useRef({ events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe, alert });
+  live.current = { events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe, alert };
 
   const inWindow = useMemo(() => events.filter((e) => Date.now() - e.ts < winH * 36e5), [events, winH]);
   const stats = useMemo(() => conflictStats(inWindow), [inWindow]);
@@ -305,10 +307,11 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
     const g = live.current.globe;
     const m = new maplibregl.Map({
       container: box.current!, style: STYLES[theme], center: [30, 25], zoom: g ? 1.6 : 2.2,
-      renderWorldCopies: false, maxZoom: 12, attributionControl: { compact: true },
+      renderWorldCopies: false, maxZoom: 12, maxPitch: 70, attributionControl: { compact: true },
+      canvasContextAttributes: { antialias: true } as never,
     });
     map.current = m;
-    m.on('style.load', () => { setup(m); setView(m, live.current.globe); push(); applyVis(); });
+    m.on('style.load', () => { setup(m); setView(m, live.current.globe, !!live.current.alert); push(); applyVis(); });
     m.on('error', (e: { error?: unknown }) => console.warn('map:', e.error ?? e));
     m.on('sourcedata', (e: { sourceId?: string; isSourceLoaded?: boolean }) => { if (e.isSourceLoaded && CLUSTERS.some((c) => c.src === e.sourceId)) syncClusters(); });
     m.on('moveend', syncClusters);
@@ -364,9 +367,16 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
     if (m?.getLayer('country-hl')) m.setFilter('country-hl', ['==', ['get', 'NAME'], sel?.kind === 'country' ? sel.title : '']);
   }, [sel]);
   useEffect(() => {
-    try { if (map.current) setView(map.current, globe); } catch (e) { console.warn('view switch:', e); }
+    try { if (map.current) setView(map.current, globe, !!alert); } catch (e) { console.warn('view switch:', e); }
     try { localStorage.setItem('globe', globe ? '1' : '0'); } catch { /* private mode */ }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [globe]);
+  // Keep the sky glow off while the 3D cloud is up, so it stays solid when seen against the horizon.
+  useEffect(() => {
+    const m = map.current;
+    if (!m || !globe) return;
+    try { m.setSky({ 'atmosphere-blend': alert ? 0 : ATMO } as never); } catch { /* sky is cosmetic */ }
+  }, [alert?.id, globe]);
   // Power data is only fetched when someone asks for it (the layer or a country's Power tab).
   useEffect(() => {
     if (power || !(vis['Power grid'] || sel?.kind === 'country')) return;
@@ -397,21 +407,52 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, focus]);
 
-  // Nuclear alert: a large animated mushroom cloud sits on the place reported hit until OK is pressed.
+  // The screen padding that keeps the tall cloud above the hit point: the point sits lower on screen.
+  const nukePad = () => {
+    const m = map.current;
+    const h = m?.getContainer().clientHeight || window.innerHeight;
+    return Math.round(Math.min(320, h * 0.34));
+  };
+  // Zoom for the first view of the cloud: closer on tall screens, a little further out on small phones
+  // so the whole cloud fits between the alert at the top and the tag under the hit point.
+  const nukeZoom = () => {
+    const m = map.current;
+    const h = m?.getContainer().clientHeight || window.innerHeight;
+    const w = m?.getContainer().clientWidth || window.innerWidth;
+    const byH = 4.7 - Math.max(0, 800 - h) * 0.0031;
+    const byW = 4.7 - Math.max(0, Math.log2(330 / Math.max(200, w * 0.9)));
+    return Math.max(4.05, Math.min(4.7, byH, byW));
+  };
+
+  // Nuclear alert: a real 3D mushroom cloud stands on the place reported hit until OK is pressed.
+  // It is part of the map, so it sticks out of the 3D earth and turns with the globe.
   useEffect(() => {
     nuke.current?.remove();
     nuke.current = null;
+    nukeTag.current?.remove();
+    nukeTag.current = null;
     const m = map.current;
     if (!alert || !m) return;
+    // The 3D code is loaded only when a cloud is needed, so the normal map stays light.
+    let cancelled = false;
+    void import('../lib/nuke-cloud')
+      .then(({ addNukeCloud }) => {
+        if (!cancelled) nuke.current = addNukeCloud(m, { lon: alert.lon, lat: alert.lat });
+      })
+      .catch((e) => console.warn('nuke cloud:', e));
     const el = document.createElement('div');
-    el.className = 'nuke-cloud';
-    const cv = document.createElement('canvas');
-    const label = document.createElement('b');
-    label.textContent = alert.sim ? '☢ SIMULATED HIT' : '☢ NUCLEAR HIT REPORTED';
-    el.append(cv, label);
-    const stop = drawNuclearCloud(cv);
-    nuke.current = new maplibregl.Marker({ element: el, anchor: 'bottom' }).setLngLat([alert.lon, alert.lat]).addTo(m);
-    return () => { stop(); nuke.current?.remove(); nuke.current = null; };
+    el.className = 'nuke-tag';
+    const b = document.createElement('b');
+    b.textContent = alert.sim ? '☢ SIMULATED HIT' : '☢ NUCLEAR HIT REPORTED';
+    const s = document.createElement('small');
+    s.textContent = 'Drag the cloud to turn it';
+    el.append(b, s);
+    nukeTag.current = new maplibregl.Marker({ element: el, anchor: 'top', offset: [0, 34] }).setLngLat([alert.lon, alert.lat]).addTo(m);
+    return () => {
+      cancelled = true;
+      nuke.current?.remove(); nuke.current = null;
+      nukeTag.current?.remove(); nukeTag.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alert?.id]);
   useEffect(() => {
@@ -420,10 +461,63 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
     if (!m) return;
     m.resize();
     // Leave room above the hit point for the tall cloud: the point sits lower on the screen, the cloud rises from it.
-    const top = Math.round(Math.min(330, (m.getContainer().clientHeight || window.innerHeight) * 0.36));
-    m.flyTo({ center: [alert.lon, alert.lat], zoom: 4.8, padding: { top, bottom: 0, left: 0, right: 0 }, essential: true });
+    m.flyTo({ center: [alert.lon, alert.lat], zoom: nukeZoom(), pitch: 45, bearing: 0, padding: { top: nukePad(), bottom: 0, left: 0, right: 0 }, essential: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alert?.id, active]);
+
+  // Grab the cloud and drag: the camera circles the hit point (bearing turns it, pitch tilts it),
+  // so the 3D model can be seen from every side while the globe turns under it.
+  useEffect(() => {
+    const m = map.current;
+    if (!alert || !m) return;
+    const box = m.getContainer();
+    let drag: { id: number; x: number; y: number; bearing: number; pitch: number } | null = null;
+    const onCloud = (e: { clientX: number; clientY: number }) => {
+      const r = box.getBoundingClientRect();
+      const p = m.project([alert.lon, alert.lat]);
+      const x = e.clientX - r.left, y = e.clientY - r.top;
+      return Math.abs(x - p.x) < Math.max(90, r.width * 0.44) && y < p.y + 30 && y > p.y - r.height * 0.74;
+    };
+    const swallow = (e: MouseEvent) => {
+      if (!onCloud(e)) return;
+      e.stopPropagation();
+    };
+    const down = (e: PointerEvent) => {
+      if (drag || !onCloud(e)) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      drag = { id: e.pointerId, x: e.clientX, y: e.clientY, bearing: m.getBearing(), pitch: m.getPitch() };
+      m.stop();
+      e.stopPropagation();
+      e.preventDefault();
+    };
+    const move = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      e.stopPropagation();
+      e.preventDefault();
+      const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+      const bearing = drag.bearing - dx * 0.45;
+      const pitch = Math.max(8, Math.min(62, drag.pitch - dy * 0.22));
+      m.jumpTo({ center: [alert.lon, alert.lat], bearing, pitch, padding: { top: nukePad(), bottom: 0, left: 0, right: 0 } });
+    };
+    const up = (e: PointerEvent) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      e.stopPropagation();
+    };
+    box.addEventListener('pointerdown', down, true);
+    box.addEventListener('click', swallow, true);
+    window.addEventListener('pointermove', move, true);
+    window.addEventListener('pointerup', up, true);
+    window.addEventListener('pointercancel', up, true);
+    return () => {
+      box.removeEventListener('pointerdown', down, true);
+      box.removeEventListener('click', swallow, true);
+      window.removeEventListener('pointermove', move, true);
+      window.removeEventListener('pointerup', up, true);
+      window.removeEventListener('pointercancel', up, true);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alert?.id]);
 
   // Slow pulsing ring around the latest major events.
   useEffect(() => {

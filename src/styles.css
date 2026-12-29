@@ -190,9 +190,9 @@ input, select, textarea { width: 100%; margin-bottom: 8px; }
 .nuke-alert-box > span { grid-column: 1; font-size: 11px; color: #e3b7b3; }
 .nuke-ok { grid-column: 2; grid-row: 2 / span 3; align-self: stretch; min-width: 76px; background: #ff453a; border: 0; color: #fff; font-size: 20px; font-weight: 800; border-radius: 12px; padding: 10px 18px; }
 @keyframes nuke-pulse { 0%, 100% { box-shadow: 0 0 0 4px rgba(255,69,58,.25), 0 10px 34px rgba(0,0,0,.6); } 50% { box-shadow: 0 0 0 12px rgba(255,69,58,.12), 0 0 46px rgba(255,69,58,.8); } }
-.nuke-cloud { position: relative; width: min(78vw, 340px); height: calc(min(78vw, 340px) * 600 / 480); pointer-events: none; filter: drop-shadow(0 0 20px rgba(255,110,40,.4)); }
-.nuke-cloud canvas { width: 100%; height: 100%; display: block; }
-.nuke-cloud b { position: absolute; left: 50%; bottom: 2px; transform: translateX(-50%); white-space: nowrap; font-size: 12px; letter-spacing: .06em; color: #ffd6a1; background: rgba(30,8,4,.85); border: 1px solid #ff6b35; padding: 3px 10px; border-radius: 99px; text-shadow: 0 1px 2px #000; }
+.nuke-tag { display: flex; flex-direction: column; align-items: center; gap: 2px; pointer-events: none; text-align: center; text-shadow: 0 1px 3px #000, 0 0 8px #000; }
+.nuke-tag b { white-space: nowrap; font-size: 12px; letter-spacing: .06em; color: #ffd6a1; background: rgba(30,8,4,.85); border: 1px solid #ff6b35; padding: 3px 10px; border-radius: 99px; }
+.nuke-tag small { font-size: 11px; font-weight: 600; color: #ffe9d2; }
 /* notification settings */
 .notify-settings, .admin-push, .admin-nuke { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 4px; }
 .notify-prefs { display: grid; gap: 8px; margin-top: 12px; }
