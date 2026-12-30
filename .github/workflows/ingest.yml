@@ -14,11 +14,15 @@ on:
         description: 'Force a fresh ground invasion risk check (debug)'
         type: boolean
         default: false
-concurrency: ingest
 jobs:
-  run:
+  # News runs on its own so a new dispatch starts at once instead of waiting behind the 4-minute
+  # alert watcher below. Fast feeds (direct RSS, Google News, GDELT, Bluesky) then push at once.
+  news:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    concurrency:
+      group: ingest-news
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -33,11 +37,21 @@ jobs:
           ACLED_PASSWORD: ${{ secrets.ACLED_PASSWORD }}
           DIAG: ${{ inputs.diag }}
           FORCE_RISK: ${{ inputs.risk }}
-      # Watches for about 4 minutes: admin test requests (jobs/sim) are sent at their due time to that
-      # one device even when the app is closed, and a nuclear alert that is not OK'd repeats every
-      # 30 seconds. The next ingest run (every 5 minutes) picks up where this one stopped.
+  # Watches for about 4 minutes: admin test requests (jobs/sim) are sent at their due time to that
+  # one device even when the app is closed, and a nuclear alert that is not OK'd repeats every
+  # 30 seconds. The next dispatch (every 5 minutes) picks up where this one stopped.
+  watch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: ingest-watch
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
       - name: Watch for alerts and admin tests
-        if: always()
         run: npm run alerts
         env:
           FIREBASE_SERVICE_ACCOUNT: ${{ secrets.FIREBASE_SERVICE_ACCOUNT }}

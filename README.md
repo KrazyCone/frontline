@@ -16,8 +16,8 @@ Frontline pulls in news from trusted outlets, uses AI to work out *where* each s
 - **Markets.** Defense stocks, oil, gas, gold and key currencies, plus the words that keep showing up in the news.
 - **World tension index** along the bottom of the map: 0 means world peace and 100 means an all-out world war. Each conflict active in the last 24 hours counts once, however many reports it gets: minor reports add a little, major escalation adds more. It comes with a 48-hour trend line. A rough estimate, not a scientific measure.
 - **Live replay.** Press play to fly through the newest events one by one, with pause and a 0.25x to 2x speed slider.
-- **Phone notifications** (Settings → Notifications): new strikes on the US and Cuba, new strikes in the rest of the world, and a ground invasion of Cuba or the USA. They are sent by the server, so they arrive when Frontline is closed. Add Frontline to your Home Screen first; on iPhone notifications work only in the Home Screen app.
-- **Nuclear alert.** If a report says a nuclear weapon was launched or hit somewhere, every device with notifications gets 3 notifications in a row, then 1 every 30 seconds until someone presses **OK** in the app. The map shows a real 3D mushroom cloud that rises out of the globe at the place the report said it hit; drag the cloud to turn the view around it. The admin can run an example from Settings → Admin on that device only. While the app is open it starts 20 seconds after the button; if the app is closed, the server starts it at its next check (it checks every few seconds for about four minutes of each five-minute cycle, so it can be a minute or two late).
+- **Phone notifications** (Settings → Notifications): new strikes on the US and Cuba, new strikes in the rest of the world, and a ground invasion of Cuba or the USA. They are sent by the server, so they arrive when Frontline is closed. Each new strike story sends one notification, even if several outlets report it; only headlines that report an actual strike alert, not diplomacy, threats or opinion. Alerts only go out for fresh reports (20 minutes old at most). Add Frontline to your Home Screen first; on iPhone notifications work only in the Home Screen app.
+- **Nuclear alert.** If a report says a nuclear weapon was launched or hit somewhere, every device with notifications gets 3 notifications in a row, then 1 every 30 seconds until someone presses **OK** in the app. Only nuclear alerts send 3 in a row; other alerts send one. The map shows a real 3D mushroom cloud that rises out of the globe at the place the report said it hit; drag the cloud to turn the view around it. The admin can run an example from Settings → Admin on that device only. While the app is open it starts 20 seconds after the button; if the app is closed, the server starts it at its next check (it checks every few seconds for about four minutes of each five-minute cycle, so it can be a minute or two late).
 - **US–Cuba ground invasion risk card**, checked every 2 hours.
 - **Search the globe** for a place, a conflict, an aircraft callsign or a ship name.
 - **English-language reports only.** Other-language headlines are filtered out before they reach the map.
@@ -27,7 +27,7 @@ Frontline pulls in news from trusted outlets, uses AI to work out *where* each s
 
 ```
 GitHub Actions, started on time by a free Cloudflare Worker
-  every 5 min: news RSS + GDELT + Bluesky, ACLED every 6h
+  every 5 min: news RSS + Google News + GDELT + Bluesky, ACLED every 6h
         -> Gemini: is it a conflict event? where?
   every 15 min: AISStream ships, adsb.lol aircraft, Yahoo market quotes
   daily at 5 PM Eastern: Gemini summary + trending words
@@ -43,7 +43,7 @@ There is no server to run. GitHub jobs, started on time by the free Cloudflare W
 
 | What | Source |
 |---|---|
-| Headlines | RSS from BBC, Al Jazeera, The New York Times, The Guardian, DW, France 24, NPR, UN News, Sky News, CBS News, NBC News and ABC News. Only headlines and short summaries are used, and every item links back to the original. |
+| Headlines | RSS from BBC, Al Jazeera, The New York Times, The Guardian, DW, France 24, NPR, UN News, Sky News, CBS News, NBC News and ABC News, plus [Google News](https://news.google.com) search results for fast coverage of breaking strikes. Only headlines and short summaries are used, and every item links back to the original. |
 | Trusted accounts | Public posts from news organisations on [Bluesky](https://bsky.app) (AP, Reuters, Al Jazeera, NYT, Guardian, Washington Post, Bellingcat, NPR, France 24, CBS News, NBC News, CNN, USA Today). |
 | Global news index | [GDELT](https://www.gdeltproject.org) |
 | Conflict event data (optional) | [ACLED](https://acleddata.com). Check their terms of use before running a public copy. |

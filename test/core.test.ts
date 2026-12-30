@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { CONFLICT_RE, gdeltTs, keywords, parseRss } from '../scripts/util';
+import { CONFLICT_RE, gdeltTs, headlineKey, keywords, parseGoogleNews, parseRss } from '../scripts/util';
 import { hourId, next5pm, recent5pms } from '../src/lib/time';
 import { activityZones, adminZones } from '../src/lib/zones';
 import type { Ev } from '../src/types';
@@ -30,6 +30,30 @@ test('conflict filter and keyword counting', () => {
 
 test('gdelt timestamps parse', () => {
   assert.equal(gdeltTs('20261103T120000Z'), Date.parse('2026-11-03T12:00:00Z'));
+});
+
+test('google news titles drop the source suffix and keep the source', () => {
+  const xml = `<rss><channel><item>
+    <title>US and Cuban diplomats spar at United Nations over airstrikes - AP News</title>
+    <link>https://news.google.com/rss/articles/abc</link>
+    <pubDate>Wed, 30 Dec 2026 00:10:00 GMT</pubDate>
+    <source url="https://apnews.com">AP News</source>
+    <description>&lt;a href="x"&gt;title&lt;/a&gt;</description>
+  </item><item><title>No link - AP News</title></item></channel></rss>`;
+  const items = parseGoogleNews(xml);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].title, 'US and Cuban diplomats spar at United Nations over airstrikes');
+  assert.equal(items[0].source, 'AP News');
+  assert.equal(items[0].url, 'https://news.google.com/rss/articles/abc');
+  assert.equal(items[0].ts, Date.parse('2026-12-30T00:10:00Z'));
+});
+
+test('headline keys ignore punctuation, spacing and outlet suffix', () => {
+  assert.equal(
+    headlineKey('U . S . and Cuban diplomats spar at United Nations over airstrikes'),
+    headlineKey('US and Cuban diplomats spar at United Nations over airstrikes - WSVN 7News | Miami News , Weather , Sports'),
+  );
+  assert.notEqual(headlineKey('Strike hits Kyiv'), headlineKey('Strike hits Lviv'));
 });
 
 test('activity zones need 3 recent events in one cell', () => {

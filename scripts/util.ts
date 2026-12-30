@@ -51,6 +51,27 @@ export function keywords(titles: string[], n = 15) {
 export const gdeltTs = (s?: string) =>
   Date.parse((s ?? '').replace(/(\d{4})(\d\d)(\d\d)T(\d\d)(\d\d)(\d\d)Z/, '$1-$2-$3T$4:$5:$6Z')) || Date.now();
 
+/** Key for the same headline from different outlets: ignores case, punctuation, spacing and a " - Source" ending. */
+export function headlineKey(title: string): string {
+  return String(title ?? '')
+    .toLowerCase()
+    .replace(/\s+[-–—]\s+[^-–—]{2,60}$/, ' ')
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+/** Google News RSS search results. The title ends with " - Source"; keep the source separately. */
+export function parseGoogleNews(xml: string) {
+  return [...xml.matchAll(/<item[\s>][\s\S]*?<\/item>/g)]
+    .map((m) => {
+      const get = (tag: string) => clean(m[0].match(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)</${tag}>`))?.[1] ?? '');
+      const source = get('source');
+      const raw = get('title');
+      const title = source && raw.endsWith(` - ${source}`) ? raw.slice(0, -(source.length + 3)).trim() : raw;
+      return { title, url: get('link'), summary: '', ts: Date.parse(get('pubDate')) || Date.now(), source };
+    })
+    .filter((i) => i.title && i.url);
+}
+
 /** Posts from a Bluesky getAuthorFeed response, as news items. Skips reposts and posts with no real text (image-only). */
 export function parseBsky(j: any) {
   return (j?.feed ?? []).flatMap((f: any) => {

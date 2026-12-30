@@ -24,11 +24,14 @@ export const clip = (s: string, n = 150) => {
 export const wantsNotice = (kind: NotifyKind, prefs?: Partial<NotifyPrefs> | null) =>
   kind === 'nuclear' || prefs?.[kind] !== false;
 
+/** Only a nuclear alert sends 3 notifications in a row. Every other alert sends one. */
+export const pushRepeats = (kind: NotifyKind) => (kind === 'nuclear' ? 3 : 1);
+
 // ---- nuclear weapon use -------------------------------------------------------------------------
 // A nuclear weapon word plus an action word (launch, hit, detonate...), without planning/opinion wording.
 const NUCLEAR_WEAPON = /\b(?:nuclear|atomic|thermonuclear|hydrogen)\s+(?:bombs?|weapons?|warheads?|missiles?|strikes?|attacks?|blasts?|explosions?|detonations?|devices?)\b|\b(?:nukes?|nuked|nuking|h-bombs?|icbms?|tactical nukes?)\b/i;
 const NUCLEAR_ACTION = /\b(?:launch(?:ed|es|ing)?|fired?|detonat(?:ed|es|ing|ion)?|explod(?:ed|es|ing)?|hit(?:s|ting)?|struck|strikes?|attacks?|attacked|bombed|bombing|blast(?:ed)?|drop(?:ped|s|ping)?|used?|uses|landed|lands|impact(?:ed|s)?)\b/i;
-const NUCLEAR_NOT_USE = /\b(?:no|not|never|without|den(?:y|ies|ied)|false|hoax|rumou?rs?|satire|if|would|could|might|may|should|must|plans?|planned|planning|weighs?|weighing|mulls?|considers?|considering|threat(?:s|ens|ened|ening)?|warn(?:s|ed|ing)?|fears?|urges?|urged|urge|calls? for|called for|drills?|rehearsals?|exercises?|training|test(?:s|ed|ing)?|hypothetical|scenario|simulation|simulated|war games?|what if|whether|analysis|explainer|opinion|preview|questions?|debate|speculat\w*|possib(?:le|ly)|potential|talks?|deals?|treaty|summit|sanctions?|plants?|power|energy|reactor\w*|facilit\w*|program\w*|capab\w*|capable|armed|stockpiles?|proliferat\w*|ban|controls?|shelters?|bunkers?|radiation|leak(?:s|ed|ing)?|anniversary|film|movie|game)\b/i;
+const NUCLEAR_NOT_USE = /\b(?:no|not|never|without|den(?:y|ies|ied)|false|hoax|rumou?rs?|satire|if|would|could|might|may|should|must|plans?|planned|planning|weighs?|weighing|mulls?|considers?|considering|threat(?:s|ens|ened|ening)?|warn(?:s|ed|ing)?|fears?|urges?|urged|urge|calls? for|called for|drills?|rehearsals?|exercises?|training|test(?:s|ed|ing)?|hypothetical|scenario|simulation|simulated|war games?|what if|what we know|live updates?|in maps|whether|analysis|explainer|opinion|preview|questions?|debate|speculat\w*|possib(?:le|ly)|potential|talks?|deals?|treaty|summit|sanctions?|plants?|power|energy|reactor\w*|facilit\w*|program\w*|capab\w*|capable|armed|stockpiles?|proliferat\w*|ban|controls?|shelters?|bunkers?|radiation|leak(?:s|ed|ing)?|anniversary|film|movie|game)\b/i;
 const QUESTION_LEAD = /^(?:did|has|have|is|are|was|were|will|would|could|should|can|why|how|what|where|when|who)\b/i;
 
 /** True when text reports a nuclear weapon actually launched, used, detonated or hitting somewhere. */
@@ -41,14 +44,46 @@ export function nuclearUse(text: string): boolean {
 
 // ---- strikes ------------------------------------------------------------------------------------
 const STRIKE_TYPES = new Set(['airstrike', 'explosion', 'shelling', 'naval']);
-const STRIKE_WORD = /\b(?:airstrikes?|air strikes?|missile (?:strikes?|attacks?)|drone (?:strikes?|attacks?)|strikes? (?:on|hit|hits)|struck|bombed|bombing|shelling|shelled|explosions?|attacks? on|hit by|blasts?)\b/i;
-const NOT_STRIKE = /\b(?:ceasefire|truce|peace (?:deal|talks)|protest\w*|rally|evacuat\w*|sanctions?|condemn\w*|analysis|explainer|opinion|what we know|live updates|threat\w*|warns?|urges?|calls? for|plans?|planned|would|could|might|may|if|scenario|simulation|simulated)\b/i;
+// Talk, reaction, planning or background reporting: never a new strike alert.
+const NOT_STRIKE = /\b(?:ceasefire|truce|peace (?:deal|talks)|protest\w*|demonstrat\w*|rally|vigil\w*|solidarity|sanctions?|condemn\w*|criticis\w*|criticiz\w*|spar\w*|diplomat\w*|united nations|security council|talk(?:s|ing)?|meeting|debate\w*|statement\w*|analysis|explainer|opinion|what we know|live updates?|latest|threat\w*|warns?|urges?|calls? for|called for|question\w*|concerns?|worr\w*|fears?|plans?|planned|planning|considers?|weigh\w*|mulls?|prepare\w*|ready to|set to|poised|expected|would|could|might|may|if|scenario|simulation|simulated|hypothetical|drills?|rehearsals?|exercises?|video|photos?|in maps)\b/i;
+// Weaker clues that only block the keyword fallback when the AI did not call the event a strike.
+const TALK_ONLY = /\b(?:calls?|called|faces?|facing|mounting|backs?|backing|evidence|slams?|slammed|worried|dwindle|disrupt\w*|ripple\w*|congress|senate|lawmakers|update[sd]?|live)\b/i;
+// A headline that itself reports a strike: an actor attacks or a strike hits / kills.
+const STRIKE_ACTOR = /\b(?:U\.?S\.?|United States|American|Russia|Russian|Israel|Israeli|Ukraine|Ukrainian|Iran|Iranian|NATO|Turkey|Turkish|China|Chinese|Saudi|Sudanese|Myanmar|Ethiopia|Ethiopian|Pakistan|India|Syria|Syrian|Iraq|Yemen|Houthis?|Moscow|Kyiv|Washington)\s+(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|hits?|bombed|shells?|shelled|attacks?|attacked|launches?|launched)\b/i;
+const STRIKE_EVENT = /\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|shelling|bombing|blast|explosion)\s+(?:hits?|kills?|killed|injures?|injured|wounds?|wounded|destroys?|destroyed|damages?|damaged|targets?|targeted|on)\b|\b(?:dead|killed|kills?|injured|injures?|wounded|wounds?)\b[^.]{0,60}\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|shelling|bombing|blast|explosion)\b/i;
 
+/**
+ * True only when a saved report really describes a new strike, not diplomacy, reactions, threats or plans.
+ * AI strike types pass unless the headline is clearly about talk; other types need strike words in the headline.
+ */
 export function isStrikeReport(e: Pick<Ev, 'title' | 'summary' | 'type' | 'power'>): boolean {
   if (e.power) return false;
-  if (NOT_STRIKE.test(e.title)) return false;
+  const title = e.title ?? '';
+  if (QUESTION_LEAD.test(title.trim()) || /\?\s*$/.test(title)) return false;
+  if (NOT_STRIKE.test(title)) return false;
   if (STRIKE_TYPES.has((e.type ?? '').toLowerCase())) return true;
-  return STRIKE_WORD.test(`${e.title} ${e.summary ?? ''}`) && !NOT_STRIKE.test(e.summary ?? '');
+  if (TALK_ONLY.test(title)) return false;
+  return STRIKE_ACTOR.test(title) || STRIKE_EVENT.test(title);
+}
+
+// ---- same story from several outlets -----------------------------------------------------------
+const STORY_STOP = new Set('the a an and or but of to in on at for from with by as is are was were be been being has have had do does did will would could should may might can it its this that these those after before over under amid into about against during new says say said report reports update updates live latest'.split(' '));
+
+/** Content words of a headline, sorted, so small edits and source suffixes still match the same story. */
+export function storySignature(title: string): string[] {
+  const t = (title ?? '').toLowerCase().replace(/\s+[-–—]\s+[^-–—]{2,60}$/, ' ').replace(/[^a-z0-9]+/g, ' ');
+  return [...new Set(t.split(' ').filter((w) => w.length > 2 && !STORY_STOP.has(w)))].sort();
+}
+
+/** True when two headline signatures describe the same story. */
+export function sameStory(a: string[], b: string[]): boolean {
+  if (!a.length || !b.length) return false;
+  const sa = new Set(a), sb = new Set(b);
+  let common = 0;
+  for (const w of sb) if (sa.has(w)) common++;
+  const union = sa.size + sb.size - common;
+  const min = Math.min(sa.size, sb.size);
+  return (union > 0 && common / union >= 0.6) || (common >= 3 && common / min >= 0.65);
 }
 
 // ---- ground invasion of the USA -----------------------------------------------------------------

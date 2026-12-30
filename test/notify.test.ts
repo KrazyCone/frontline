@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NUCLEAR_NEWS_RE } from '../scripts/util';
-import { classifyEvent, nuclearUse, usaLanding, wantsNotice } from '../src/lib/notify';
+import { classifyEvent, nuclearUse, pushRepeats, sameStory, storySignature, usaLanding, wantsNotice } from '../src/lib/notify';
 import type { Ev } from '../src/types';
 
 const ev = (n: number, o: Partial<Ev> = {}): Ev => ({
@@ -68,6 +68,48 @@ test('the same strike place is announced only once, different places once each',
   const c = classifyEvent(ev(10, { id: 'c', title: 'Strike hits Lviv', lat: 49.84, lon: 24.03, ts: now }), now, 72);
   assert.equal(a?.key, b?.key);
   assert.notEqual(a?.key, c?.key);
+});
+
+test('diplomacy and reaction headlines never notify as a new strike, real strikes still do', () => {
+  const now = Date.now();
+  const falseOnes = [
+    'U . S . and Cuban diplomats spar at United Nations over airstrikes',
+    'US and Cuban diplomats spar at United Nations over airstrikes - WSVN 7News | Miami News , Weather , Sports',
+    'Trump faces mounting questions over Cuba strikes as U.S. considers next moves',
+    'US Faces UN Criticism Over Cuba Strikes as Zelensky Slams Russian Hypocrisy',
+    'U.S.-Cuba strikes: Flight disruptions ripple across Americas',
+    'Burnham says united kingdom has not seen the evidence to back US strike on Cuba',
+    'The Latest: US faces criticism at UN over Cuba strike but Security Council takes no action',
+    'Kyiv worried global support could dwindle after Cuba strikes',
+    'Protest outside US consulate amid demonstrations against US strike on Cuba',
+    'Congress calls US strikes on Cuba',
+    'Could Cuba drones even reach Florida? Experts question Trump administration claims',
+    'Trump was briefed on Israeli intelligence asserting a Cuba drone threat, sources say',
+    'Punches thrown as masked thugs clash with protesters at Hands off Cuba demo in Glasgow',
+  ];
+  for (const title of falseOnes) {
+    const e = ev(20, { title, country: 'United States', conflict: 'US-Cuba conflict', type: 'other', ts: now });
+    assert.equal(classifyEvent(e, now, 72), null, title);
+  }
+  // Even if the AI tags a diplomacy story as an airstrike, the headline still blocks the alert.
+  const tagged = ev(21, { title: 'US and Cuban diplomats spar at United Nations over airstrikes', country: 'United States', conflict: 'US-Cuba conflict', type: 'airstrike', ts: now });
+  assert.equal(classifyEvent(tagged, now, 72), null);
+  // Real strike reports still alert, even when the AI event type is vague.
+  const real = ev(22, { title: 'US hits Cuban military plant that officials said in April made fuel-saving stoves', country: 'Cuba', conflict: 'US-Cuba conflict', type: 'other', ts: now });
+  assert.equal(classifyEvent(real, now, 72)?.kind, 'cuba');
+  const yemen = ev(23, { title: 'At least 37 dead , 12 injured in Yemen air strike', country: 'Yemen', conflict: 'Yemeni civil war', type: 'other', ts: now });
+  assert.equal(classifyEvent(yemen, now, 72)?.kind, 'world');
+});
+
+test('only a nuclear alert sends 3 notifications, and one story rings once', () => {
+  assert.equal(pushRepeats('nuclear'), 3);
+  assert.equal(pushRepeats('cuba'), 1);
+  assert.equal(pushRepeats('world'), 1);
+  assert.equal(pushRepeats('invasion'), 1);
+  assert.ok(sameStory(storySignature('US airstrikes hit Havana port - Reuters'), storySignature('US airstrikes hit Havana port - AP News')));
+  assert.ok(!sameStory(storySignature('US airstrikes hit Havana port'), storySignature('Earthquake shakes buildings in Tokyo')));
+  assert.ok(sameStory(storySignature('Strike hits Kyiv'), storySignature('Another strike hits Kyiv')));
+  assert.ok(!sameStory(storySignature('Strike hits Kyiv'), storySignature('Strike hits Lviv')));
 });
 
 test('alert switches filter notices, but nuclear alerts always go to subscribed devices', () => {

@@ -9,7 +9,7 @@ import { cubaLanding, cubaStrikes, inCuba, isCubaEvent, mergeStrikes, normalizeE
 import { placementFix, refineEventPlacement, refineStrikePlacement } from '../src/lib/place';
 import { Transient, db, gemini } from './lib';
 import { notifyEvents } from './notify';
-import { CONFLICT_RE, NUCLEAR_NEWS_RE, POWER_RE, gdeltTs, isEnglish, parseBsky, parseRss, vesselKind } from './util';
+import { CONFLICT_RE, NUCLEAR_NEWS_RE, POWER_RE, gdeltTs, headlineKey, isEnglish, parseBsky, parseGoogleNews, parseRss, vesselKind } from './util';
 
 type Item = { title: string; url: string; summary?: string; ts: number; source?: string };
 
@@ -27,6 +27,19 @@ const FEEDS = [
   'https://feeds.nbcnews.com/nbcnews/public/world',
   'https://abcnews.go.com/abcnews/internationalheadlines',
 ];
+// Google News search feeds: these carry AP, Reuters and hundreds of other outlets and refresh in
+// minutes, so breaking strikes reach the map and the phone much faster than GDELT's 15+ minute index.
+const GOOGLE_NEWS = [
+  'https://news.google.com/rss/search?q=' +
+    encodeURIComponent('(Cuba OR Havana OR Guantanamo) (strike OR strikes OR airstrike OR airstrikes OR attack OR attacks OR invasion OR war) when:2h') +
+    '&hl=en-US&gl=US&ceid=US:en',
+  'https://news.google.com/rss/search?q=' +
+    encodeURIComponent('(war OR airstrike OR airstrikes OR strike OR strikes OR attack OR missile OR ceasefire OR shelling OR invasion) when:2h') +
+    '&hl=en-US&gl=US&ceid=US:en',
+  'https://news.google.com/rss/search?q=' +
+    encodeURIComponent('(nuclear strike OR nuclear missile OR nuclear attack OR nuclear bomb OR nuke OR nukes) when:2h') +
+    '&hl=en-US&gl=US&ceid=US:en',
+];
 // Trusted news accounts, read from Bluesky because reading X (Twitter) now costs money per post.
 // A wrong or renamed handle just logs a warning; add or remove handles here.
 const BSKY = ['apnews.com', 'reuters.com', 'aljazeera.com', 'nytimes.com', 'theguardian.com', 'washingtonpost.com', 'bellingcat.com', 'npr.org', 'france24.com', 'cbsnews.com', 'nbcnews.com', 'cnn.com', 'usatoday.com'];
@@ -41,7 +54,8 @@ const MAJOR_STORY_RE = /\b(strikes?|airstrikes?|invasion|invades?|declares? war|
 const PROMPT_VERSION = 3;
 
 const get = async (u: string) => {
-  const r = await fetch(u, { headers: { 'user-agent': 'Frontline/1.0 (news aggregator)' } });
+  // A slow or stuck feed must not hold back the news run and its alerts.
+  const r = await fetch(u, { headers: { 'user-agent': 'Frontline/1.0 (news aggregator)' }, signal: AbortSignal.timeout(15000) });
   if (!r.ok) throw new Error(`${u} -> ${r.status}`);
   return r;
 };
@@ -61,6 +75,7 @@ const valid = (o: any) =>
 async function news() {
   const results = await Promise.allSettled([
     ...FEEDS.map(async (u) => parseRss(await (await get(u)).text())),
+    ...GOOGLE_NEWS.map(async (u): Promise<Item[]> => parseGoogleNews(await (await get(u)).text())),
     (async (): Promise<Item[]> => {
       const j: any = await (await get(GDELT)).json();
       return (j.articles ?? []).filter((a: any) => !a.language || /english/i.test(a.language)).map((a: any) => ({ title: a.title, url: a.url, ts: gdeltTs(a.seendate) }));
@@ -84,10 +99,18 @@ async function news() {
   const seen = new Set<string>(upgraded ? [] : ((seenDoc?.ids ?? []) as string[]));
   const tries: Record<string, number> = upgraded ? {} : { ...(seenDoc?.tries ?? {}) };
   const fresh = new Map<string, Item>();
+  const freshKeys = new Set<string>();
   for (const it of items) {
     if (!isEnglish(it.title) || (!CONFLICT_RE.test(it.title) && !POWER_RE.test(it.title) && !NUCLEAR_NEWS_RE.test(it.title))) continue;
     const id = createHash('sha1').update(it.url).digest('hex').slice(0, 20);
-    if (!seen.has(id)) fresh.set(id, it);
+    if (seen.has(id)) continue;
+    // The same headline from two outlets goes to the AI once; fewer copies leave more room for fresh stories.
+    const key = headlineKey(it.title);
+    if (key) {
+      if (freshKeys.has(key)) continue;
+      freshKeys.add(key);
+    }
+    fresh.set(id, it);
   }
   // One Gemini batch per run. At one run every 5 minutes that is at most 288 calls/day, leaving room in
   // Gemini's free tier (~500 requests/day) for the daily summary and aircraft type names.

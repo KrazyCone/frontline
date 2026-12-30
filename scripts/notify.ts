@@ -4,7 +4,7 @@
 // Each phone's subscription and alert switches are saved in pushSubs/.
 import { sendNotification, setVapidDetails } from 'web-push';
 import { normalizeExpiryHours } from '../src/lib/cuba';
-import { classifyEvent, wantsNotice, type EventNotice, type NotifyPrefs, type PushPayload } from '../src/lib/notify';
+import { classifyEvent, pushRepeats, sameStory, storySignature, wantsNotice, type EventNotice, type NotifyPrefs, type PushPayload } from '../src/lib/notify';
 import type { Ev } from '../src/types';
 import { db } from './lib';
 
@@ -62,11 +62,15 @@ export async function sendPush(keys: PushKeys, subs: PushSub[], payload: PushPay
 
 const MAX_PER_RUN: Record<string, number> = { cuba: 3, world: 5, invasion: 2 };
 const KEEP_HOURS = 24;
+const MAX_AGE_MS = 20 * 60e3; // a late-found old report must not ring the phone
+const NUCLEAR_MAX_AGE_MS = 60 * 60e3;
+type Story = { w: string[]; ts: number };
 
 /**
  * Called after a news ingest with the events saved in that run. Sends at most a few notifications:
- * one per place and conflict, and never the same place again within 24 hours. A nuclear report also
- * saves the active alert in alerts/latest and sends 3 pushes in a row.
+ * one per new strike story even when several outlets report it, and never the same place again
+ * within 24 hours. Only reports from the last 20 minutes alert (60 for nuclear). A nuclear report
+ * also saves the active alert in alerts/latest and sends 3 pushes in a row; every other alert sends 1.
  */
 export async function notifyEvents(events: Ev[]): Promise<void> {
   if (!events.length) return;
@@ -84,24 +88,35 @@ export async function notifyEvents(events: Ev[]): Promise<void> {
       const n = classifyEvent({ id: doc.id, ...doc.data() } as Ev, now, hours);
       if (n) notified[n.key] = now;
     }
-    await metaRef.set({ notified, ts: now });
+    await metaRef.set({ notified, stories: [], ts: now });
     console.log('notify: first run, existing events marked as seen (no alerts sent yet)');
     return;
   }
   for (const [k, ts] of Object.entries((meta?.notified ?? {}) as Record<string, number>)) {
     if (now - Number(ts) < KEEP_HOURS * 36e5) notified[k] = Number(ts);
   }
+  const stories: Story[] = (Array.isArray(meta?.stories) ? (meta!.stories as Story[]) : [])
+    .filter((s) => Array.isArray(s?.w) && now - Number(s?.ts ?? 0) < KEEP_HOURS * 36e5)
+    .map((s) => ({ w: s.w.map(String), ts: Number(s.ts) || now }));
 
   const seen = new Set<string>();
-  const list: { n: EventNotice; e: Ev }[] = [];
+  const list: { n: EventNotice; e: Ev; sig: string[] }[] = [];
   for (const e of [...events].sort((a, b) => b.ts - a.ts)) {
     if (now - e.ts > KEEP_HOURS * 36e5) continue;
     const n = classifyEvent(e, now, hours);
     if (!n || notified[n.key] || seen.has(n.key)) continue;
+    if (now - e.ts > (n.kind === 'nuclear' ? NUCLEAR_MAX_AGE_MS : MAX_AGE_MS)) continue;
+    // A nuclear alert always goes out. Other kinds skip a story another outlet already rang about.
+    const sig = n.kind === 'nuclear' ? [] : storySignature(e.title);
+    if (sig.length && (stories.some((s) => sameStory(s.w, sig)) || list.some((x) => x.sig.length && sameStory(x.sig, sig)))) continue;
     seen.add(n.key);
-    list.push({ n, e });
+    list.push({ n, e, sig });
   }
-  for (const { n } of list) notified[n.key] = now;
+  for (const { n, sig } of list) {
+    notified[n.key] = now;
+    if (sig.length) stories.push({ w: sig, ts: now });
+  }
+  const keepStories = stories.filter((s) => now - s.ts < KEEP_HOURS * 36e5).slice(-80);
   if (!list.length) return;
 
   // A nuclear report always leaves an alert for the app, even before any phone is subscribed.
@@ -117,7 +132,7 @@ export async function notifyEvents(events: Ev[]): Promise<void> {
   const keys = await getPushKeys();
   if (!keys) {
     console.log(`notify: ${list.length} notices not sent (push keys are not set up in Settings → Admin)`);
-    await metaRef.set({ notified, ts: now });
+    await metaRef.set({ notified, stories: keepStories, ts: now });
     return;
   }
   const subs = await getPushSubs();
@@ -127,11 +142,12 @@ export async function notifyEvents(events: Ev[]): Promise<void> {
       body: `${String(nuclear.e.title).replace(/\s+/g, ' ').trim().slice(0, 130)}. Open Frontline and press OK.`,
       tag: `nuclear-${nuclear.e.id}`, kind: 'nuclear', alertId: nuclear.e.id, url: '/',
     };
-    for (let i = 1; i <= 3; i++) {
+    const repeats = pushRepeats('nuclear');
+    for (let i = 1; i <= repeats; i++) {
       await sendPush(keys, subs, { ...payload, tag: `nuclear-${nuclear.e.id}-${i}` });
-      if (i < 3) await sleep(1500);
+      if (i < repeats) await sleep(1500);
     }
-    console.log(`notify: nuclear alert sent 3x in a row to ${subs.length} devices: ${payload.body.slice(0, 90)}`);
+    console.log(`notify: nuclear alert sent ${repeats}x in a row to ${subs.length} devices: ${payload.body.slice(0, 90)}`);
   }
   const counts: Record<string, number> = {};
   for (const { n } of list) {
@@ -140,9 +156,10 @@ export async function notifyEvents(events: Ev[]): Promise<void> {
     if (counts[n.kind] > (MAX_PER_RUN[n.kind] ?? 3)) continue;
     const targets = subs.filter((s) => wantsNotice(n.kind, s.prefs));
     if (!targets.length) continue;
+    // One push per notice: only the nuclear alert above sends 3 in a row.
     const sent = await sendPush(keys, targets, { title: n.title, body: n.body, tag: n.tag, kind: n.kind, url: n.url });
     console.log(`notify: ${n.kind} sent to ${sent} devices: ${n.body.slice(0, 90)}`);
   }
-  await metaRef.set({ notified, ts: now });
+  await metaRef.set({ notified, stories: keepStories, ts: now });
   console.log(`notify: ${list.length} new notices checked, ${subs.length} devices subscribed`);
 }
