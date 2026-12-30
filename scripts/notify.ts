@@ -4,9 +4,9 @@
 // Each phone's subscription and alert switches are saved in pushSubs/.
 import { sendNotification, setVapidDetails } from 'web-push';
 import { normalizeExpiryHours } from '../src/lib/cuba';
-import { classifyEvent, pushRepeats, sameStory, storySignature, wantsNotice, type EventNotice, type NotifyPrefs, type PushPayload } from '../src/lib/notify';
+import { aiConfirmsNuclear, classifyEvent, clip, pushRepeats, sameStory, storySignature, wantsNotice, type EventNotice, type NotifyPrefs, type PushPayload } from '../src/lib/notify';
 import type { Ev } from '../src/types';
-import { db } from './lib';
+import { db, geminiQuick } from './lib';
 
 export type PushKeys = { publicKey: string; privateKey: string; subject: string };
 export type PushSub = { id: string; uid?: string; endpoint: string; keys: { p256dh: string; auth: string }; prefs?: Partial<NotifyPrefs> };
@@ -66,11 +66,44 @@ const MAX_AGE_MS = 20 * 60e3; // a late-found old report must not ring the phone
 const NUCLEAR_MAX_AGE_MS = 60 * 60e3;
 type Story = { w: string[]; ts: number };
 
+// ---- AI check for nuclear alarms -----------------------------------------------------------------
+const NUCLEAR_CHECK_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    real: { type: 'BOOLEAN', description: 'True only if the report says a nuclear weapon was actually launched, used, detonated or hit somewhere' },
+    why: { type: 'STRING', description: 'Short reason, 12 words or less' },
+  },
+  required: ['real', 'why'],
+};
+const NUCLEAR_CHECK_PROMPT = `Phones will ring with a nuclear strike alarm only if the report below is real. Decide whether it reports that a nuclear weapon was actually launched, fired, detonated, used or hit somewhere.
+Answer real=true only for a reported nuclear attack.
+Answer real=false for anything else: a leader or official speaking, condemning, defending or threatening; nuclear weapons policy, expansion, programs or arsenals; diplomacy, opinion, analysis, warnings, plans, tests, drills or hypotheticals. If unsure, answer false.
+Report: `;
+
+/**
+ * One quick AI check before a nuclear alarm. No web search, no retries, 6-second cap.
+ * Any error or timeout counts as "not real", so a false alarm cannot ring the phone.
+ */
+export async function aiNuclearCheck(e: Ev): Promise<boolean> {
+  const report = { headline: e.title ?? '', summary: e.summary ?? '', source: e.source ?? '', country: e.country ?? '', type: e.type ?? '' };
+  try {
+    const out = await geminiQuick(NUCLEAR_CHECK_PROMPT + JSON.stringify(report), NUCLEAR_CHECK_SCHEMA);
+    const real = aiConfirmsNuclear(out);
+    const why = typeof (out as { why?: unknown })?.why === 'string' ? ` (${String((out as { why: string }).why).slice(0, 80)})` : '';
+    console.log(`notify: AI nuclear check ${real ? 'confirmed' : 'rejected'}: ${clip(report.headline, 80)}${why}`);
+    return real;
+  } catch (err) {
+    console.warn(`notify: AI nuclear check failed, alarm not sent: ${String((err as Error).message).slice(0, 140)}`);
+    return false;
+  }
+}
+
 /**
  * Called after a news ingest with the events saved in that run. Sends at most a few notifications:
  * one per new strike story even when several outlets report it, and never the same place again
  * within 24 hours. Only reports from the last 20 minutes alert (60 for nuclear). A nuclear report
- * also saves the active alert in alerts/latest and sends 3 pushes in a row; every other alert sends 1.
+ * must first pass a quick AI check, then saves the active alert in alerts/latest and sends 3 pushes
+ * in a row; every other alert sends 1.
  */
 export async function notifyEvents(events: Ev[]): Promise<void> {
   if (!events.length) return;
@@ -100,7 +133,7 @@ export async function notifyEvents(events: Ev[]): Promise<void> {
     .map((s) => ({ w: s.w.map(String), ts: Number(s.ts) || now }));
 
   const seen = new Set<string>();
-  const list: { n: EventNotice; e: Ev; sig: string[] }[] = [];
+  let list: { n: EventNotice; e: Ev; sig: string[] }[] = [];
   for (const e of [...events].sort((a, b) => b.ts - a.ts)) {
     if (now - e.ts > KEEP_HOURS * 36e5) continue;
     const n = classifyEvent(e, now, hours);
@@ -111,6 +144,14 @@ export async function notifyEvents(events: Ev[]): Promise<void> {
     if (sig.length && (stories.some((s) => sameStory(s.w, sig)) || list.some((x) => x.sig.length && sameStory(x.sig, sig)))) continue;
     seen.add(n.key);
     list.push({ n, e, sig });
+  }
+  // A nuclear alarm needs a quick AI confirmation first. Rejected reports do not ring or leave an alert.
+  if (list.some((x) => x.n.kind === 'nuclear')) {
+    const checked: typeof list = [];
+    for (const item of list) {
+      if (item.n.kind !== 'nuclear' || (await aiNuclearCheck(item.e))) checked.push(item);
+    }
+    list = checked;
   }
   for (const { n, sig } of list) {
     notified[n.key] = now;

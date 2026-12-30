@@ -31,7 +31,7 @@ export const pushRepeats = (kind: NotifyKind) => (kind === 'nuclear' ? 3 : 1);
 // A nuclear weapon word plus an action word (launch, hit, detonate...), without planning/opinion wording.
 const NUCLEAR_WEAPON = /\b(?:nuclear|atomic|thermonuclear|hydrogen)\s+(?:bombs?|weapons?|warheads?|missiles?|strikes?|attacks?|blasts?|explosions?|detonations?|devices?)\b|\b(?:nukes?|nuked|nuking|h-bombs?|icbms?|tactical nukes?)\b/i;
 const NUCLEAR_ACTION = /\b(?:launch(?:ed|es|ing)?|fired?|detonat(?:ed|es|ing|ion)?|explod(?:ed|es|ing)?|hit(?:s|ting)?|struck|strikes?|attacks?|attacked|bombed|bombing|blast(?:ed)?|drop(?:ped|s|ping)?|used?|uses|landed|lands|impact(?:ed|s)?)\b/i;
-const NUCLEAR_NOT_USE = /\b(?:no|not|never|without|den(?:y|ies|ied)|false|hoax|rumou?rs?|satire|if|would|could|might|may|should|must|plans?|planned|planning|weighs?|weighing|mulls?|considers?|considering|threat(?:s|ens|ened|ening)?|warn(?:s|ed|ing)?|fears?|urges?|urged|urge|calls? for|called for|drills?|rehearsals?|exercises?|training|test(?:s|ed|ing)?|hypothetical|scenario|simulation|simulated|war games?|what if|what we know|live updates?|in maps|whether|analysis|explainer|opinion|preview|questions?|debate|speculat\w*|possib(?:le|ly)|potential|talks?|deals?|treaty|summit|sanctions?|plants?|power|energy|reactor\w*|facilit\w*|program\w*|capab\w*|capable|armed|stockpiles?|proliferat\w*|ban|controls?|shelters?|bunkers?|radiation|leak(?:s|ed|ing)?|anniversary|film|movie|game)\b/i;
+const NUCLEAR_NOT_USE = /\b(?:no|not|never|without|den(?:y|ies|ied)|condemn\w*|denounc\w*|defend(?:s|ed|ing)?|protect(?:s|ed|ing|ion)?|expand(?:s|ed|ing|ion)?|build-?up|moderni[sz]\w*|deterren\w*|doctrine|policy|strategy|rhetoric|spar\w*|diplomat\w*|speech|remarks|interview|statement\w*|comments?|criticis\w*|criticiz\w*|accus\w*|reject\w*|dismiss\w*|slam\w*|false|hoax|rumou?rs?|satire|if|would|could|might|may|should|must|plans?|planned|planning|weighs?|weighing|mulls?|considers?|considering|threat(?:s|ens|ened|ening)?|warn(?:s|ed|ing)?|fears?|urges?|urged|urge|calls? for|called for|drills?|rehearsals?|exercises?|training|test(?:s|ed|ing)?|hypothetical|scenario|simulation|simulated|war games?|what if|what we know|live updates?|in maps|whether|analysis|explainer|opinion|preview|questions?|debate|speculat\w*|possib(?:le|ly)|potential|talks?|deals?|treaty|summit|sanctions?|plants?|power|energy|reactor\w*|facilit\w*|program\w*|capab\w*|capable|armed|stockpiles?|proliferat\w*|ban|controls?|shelters?|bunkers?|radiation|leak(?:s|ed|ing)?|anniversary|film|movie|game)\b/i;
 const QUESTION_LEAD = /^(?:did|has|have|is|are|was|were|will|would|could|should|can|why|how|what|where|when|who)\b/i;
 
 /** True when text reports a nuclear weapon actually launched, used, detonated or hitting somewhere. */
@@ -41,6 +41,10 @@ export function nuclearUse(text: string): boolean {
   if (QUESTION_LEAD.test(t) || /\?\s*$/.test(t) || NUCLEAR_NOT_USE.test(t)) return false;
   return true;
 }
+
+/** True only when the AI check's JSON answer says the report is a real nuclear attack. */
+export const aiConfirmsNuclear = (out: unknown): boolean =>
+  !!out && typeof out === 'object' && (out as { real?: unknown }).real === true;
 
 // ---- strikes ------------------------------------------------------------------------------------
 const STRIKE_TYPES = new Set(['airstrike', 'explosion', 'shelling', 'naval']);

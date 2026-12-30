@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NUCLEAR_NEWS_RE } from '../scripts/util';
-import { classifyEvent, nuclearUse, pushRepeats, sameStory, storySignature, usaLanding, wantsNotice } from '../src/lib/notify';
+import { aiConfirmsNuclear, classifyEvent, nuclearUse, pushRepeats, sameStory, storySignature, usaLanding, wantsNotice } from '../src/lib/notify';
 import type { Ev } from '../src/types';
 
 const ev = (n: number, o: Partial<Ev> = {}): Ev => ({
@@ -25,8 +25,20 @@ test('nuclear alert fires for a reported nuclear launch or hit, not for nuclear 
     'Did Russia launch a nuclear weapon?',
     'Nuclear drill simulated in Moscow',
     'US and Russia sign new nuclear arms treaty',
+    'North Korean leader condemns US over Cuba, says nuclear weapons expansion protects his country',
+    'North Korean leader condemns US strikes on Cuba and defends nuclear weapons expansion.',
+    'Kim Jong Un says North Korea will expand nuclear weapons to protect the country from US strikes',
+    'Russia accuses US of nuclear weapons buildup as tensions rise',
   ]) assert.equal(nuclearUse(s), false, s);
   assert.ok(NUCLEAR_NEWS_RE.test('Nuke launched at New York City'));
+});
+
+test('only a clear yes from the nuclear AI check confirms an alarm', () => {
+  assert.equal(aiConfirmsNuclear({ real: true, why: 'Reports a nuclear missile hit a city' }), true);
+  assert.equal(aiConfirmsNuclear({ real: false, why: 'A leader condemning strikes' }), false);
+  assert.equal(aiConfirmsNuclear({ real: 'true' }), false);
+  assert.equal(aiConfirmsNuclear(null), false);
+  assert.equal(aiConfirmsNuclear('yes'), false);
 });
 
 test('notifications sort new strikes into US-Cuba, world, invasion and nuclear alerts', () => {
@@ -99,6 +111,13 @@ test('diplomacy and reaction headlines never notify as a new strike, real strike
   assert.equal(classifyEvent(real, now, 72)?.kind, 'cuba');
   const yemen = ev(23, { title: 'At least 37 dead , 12 injured in Yemen air strike', country: 'Yemen', conflict: 'Yemeni civil war', type: 'other', ts: now });
   assert.equal(classifyEvent(yemen, now, 72)?.kind, 'world');
+  // The false nuclear warning story must not alert as nuclear or as a strike.
+  const nk = ev(24, {
+    title: 'North Korean leader condemns US over Cuba, says nuclear weapons expansion protects his country',
+    summary: 'North Korean leader condemns US strikes on Cuba and defends nuclear weapons expansion.',
+    country: 'North Korea', conflict: 'US-Cuba conflict', type: 'other', ts: now,
+  });
+  assert.equal(classifyEvent(nk, now, 72), null);
 });
 
 test('only a nuclear alert sends 3 notifications, and one story rings once', () => {

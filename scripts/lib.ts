@@ -69,6 +69,38 @@ export async function geminiSearch(prompt: string, schema?: object, modelOverrid
 export class Transient extends Error {}
 const TRANSIENT = new Set([429, 500, 502, 503, 504]);
 
+/**
+ * One fast Gemini call that must return JSON, for urgent checks. No retries and a short timeout, so a
+ * slow AI never holds back a notification. The caller decides what an error means.
+ */
+export async function geminiQuick(prompt: string, schema: object, timeoutMs = 6000): Promise<any> {
+  const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
+  const call = (fast: boolean) =>
+    fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-goog-api-key': need('GEMINI_API_KEY') },
+      body: JSON.stringify({
+        contents: [{ parts: [{ text: prompt }] }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+          temperature: 0,
+          maxOutputTokens: 1024,
+          ...(fast ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+        },
+      }),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+  // Thinking off is fastest; if this model rejects that setting, try once without it.
+  let r = await call(true);
+  if (r.status === 400) r = await call(false);
+  if (!r.ok) throw new Error(`Gemini quick ${r.status}: ${(await r.text()).slice(0, 200)}`);
+  const j: any = await r.json();
+  const cand = j.candidates?.[0];
+  const text = (cand?.content?.parts ?? []).map((p: any) => (typeof p?.text === 'string' ? p.text : '')).join('');
+  return JSON.parse(text);
+}
+
 /** One Gemini call that must return JSON. Model is overridable because free-tier model names change. */
 export async function gemini(prompt: string): Promise<any> {
   const model = process.env.GEMINI_MODEL || 'gemini-2.5-flash-lite';
