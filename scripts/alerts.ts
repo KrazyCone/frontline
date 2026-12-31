@@ -19,7 +19,7 @@ const SIM_TITLE = 'Russia launched a nuclear strike on New York City';
 const SIM_SUMMARY = 'Example alert for testing. This is not a real report.';
 const SIM_PLACE = 'New York City, United States';
 
-type Active = { id: string; title?: string; ts: number };
+type Active = { id: string; title?: string; ts: number; lat?: number; lon?: number };
 type SimJob = { id: string; dueAt: number; uid: string; pushDocId: string };
 type SimRun = { id: string; ts: number; uid: string; pushDocId: string; next: number; keys: PushKeys | null; sub: PushSub | null };
 
@@ -27,7 +27,8 @@ async function activeReal(): Promise<Active | null> {
   const d = (await db.doc('alerts/latest').get()).data();
   if (!d?.id || d.ackId === d.id) return null;
   if (Date.now() - Number(d.ts ?? 0) > MAX_AGE_MS) return null;
-  return { id: String(d.id), title: d.title ? String(d.title) : undefined, ts: Number(d.ts) || 0 };
+  const lat = Number(d.lat), lon = Number(d.lon);
+  return { id: String(d.id), title: d.title ? String(d.title) : undefined, ts: Number(d.ts) || 0, lat: Number.isFinite(lat) ? lat : undefined, lon: Number.isFinite(lon) ? lon : undefined };
 }
 
 /** Take a due test job out of jobs/sim. A transaction makes sure the app and the server never both run it. */
@@ -134,10 +135,11 @@ for (;;) {
         console.log('alerts: push keys not set up');
       } else {
         const subs = await getPushSubs();
+        const link = real.lat !== undefined && real.lon !== undefined ? `/?ev=${encodeURIComponent(real.id)}&lat=${real.lat.toFixed(4)}&lon=${real.lon.toFixed(4)}` : '/';
         const sent = await sendPush(k, subs, {
           title: '☢ NUCLEAR ALERT — press OK',
           body: `${String(real.title ?? 'Nuclear strike reported').slice(0, 130)}. Open Frontline and press OK.`,
-          tag: `nuclear-${real.id}-rem`, kind: 'nuclear', alertId: real.id, url: '/',
+          tag: `nuclear-${real.id}-rem`, kind: 'nuclear', alertId: real.id, url: link,
         });
         console.log(`alerts: reminder for ${real.id} sent to ${sent} devices`);
       }

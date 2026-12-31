@@ -7,14 +7,14 @@ import type { AirspaceNotice, Ev, InvasionRisk, Plane, Quote, Strike, Summary, V
 
 type Data = {
   events: Ev[]; vessels: Vessel[]; planes: Plane[]; quotes: Quote[]; words: Word[]; zones: Zone[]; zoneStyles: ZoneStyle[]; airspace: AirspaceNotice[]; strikes: Strike[];
-  invasion?: InvasionRisk; latest?: Summary; /** Hours a news dot and strike headline stay before expiring (admin setting). */ expiryHours: number; err: string;
+  invasion?: InvasionRisk; latest?: Summary; /** Hours a news dot and strike headline stay before expiring (admin setting). */ expiryHours: number; /** True after the first event list arrives, so a link can wait for it. */ eventsLoaded: boolean; err: string;
 };
 const Ctx = createContext<Data>(null as never);
 export const useData = () => useContext(Ctx);
 
 /** One set of live Firestore listeners shared by every tab. */
 export function DataProvider({ children }: { children: ReactNode }) {
-  const [d, setD] = useState<Data>({ events: [], vessels: [], planes: [], quotes: [], words: [], zones: [], zoneStyles: [], airspace: [], strikes: [], expiryHours: STRIKE_HOURS, err: '' });
+  const [d, setD] = useState<Data>({ events: [], vessels: [], planes: [], quotes: [], words: [], zones: [], zoneStyles: [], airspace: [], strikes: [], expiryHours: STRIKE_HOURS, eventsLoaded: false, err: '' });
   const set = (p: Partial<Data>) => setD((x) => ({ ...x, ...p }));
   // Name the failing source so a permissions or index problem is easy to pin down.
   const fail = (name: string) => (e: Error) => { console.error(`Firestore ${name}:`, e); set({ err: `${name}: ${e.message}` }); };
@@ -42,7 +42,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const since = Date.now() - Math.max(hours, 24) * 36e5;
     return onSnapshot(query(collection(db, 'events'), where('ts', '>', since), orderBy('ts', 'desc'), limit(800)),
-      (s) => set({ events: s.docs.map((x) => refineEventPlacement({ id: x.id, ...x.data() } as Ev)) }), fail('events'));
+      (s) => set({ events: s.docs.map((x) => refineEventPlacement({ id: x.id, ...x.data() } as Ev)), eventsLoaded: true }), fail('events'));
   }, [hours]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return <Ctx.Provider value={d}>{children}</Ctx.Provider>;

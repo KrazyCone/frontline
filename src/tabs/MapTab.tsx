@@ -7,9 +7,10 @@ import Sheet, { type Sel } from '../components/Sheet';
 import { useData } from '../data';
 import { useAlerts } from '../lib/alerts';
 import { CONFLICTS, colorFor, conflictFor, conflictStats, levelOf, type Level } from '../lib/conflicts';
-import { dotsWithFrozenStrikes, expiryLabel } from '../lib/cuba';
+import { dotsWithFrozenStrikes, expiryLabel, strikeExpiry } from '../lib/cuba';
 import { PLANE, addIcons } from '../lib/icons';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib/kinds';
+import { strikeLook } from '../lib/notify';
 import { FUEL, accessColor, loadPower, type Power } from '../lib/power';
 import { usePrefs } from '../lib/prefs';
 import { agoText } from '../lib/time';
@@ -134,8 +135,10 @@ function setView(m: maplibregl.Map, globe: boolean, quietSky = false) {
   setLimits(m, globe);
 }
 
-export default function MapTab({ active, canEdit = false, focus }: { active: boolean; canEdit?: boolean; focus?: { sel: Sel; n: number } | null }) {
-  const { events, vessels, zones, planes, zoneStyles, strikes, expiryHours } = useData();
+export type MapFocus = { sel?: Sel; point?: { lat: number; lon: number; id?: string }; n: number };
+
+export default function MapTab({ active, canEdit = false, focus }: { active: boolean; canEdit?: boolean; focus?: MapFocus | null }) {
+  const { events, vessels, zones, planes, zoneStyles, strikes, expiryHours, eventsLoaded } = useData();
   const { theme } = usePrefs();
   const { alert } = useAlerts();
   const box = useRef<HTMLDivElement>(null);
@@ -165,8 +168,8 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
   const playRef = useRef({ queue: [] as Ev[], i: 0, timer: 0 });
   const focusDone = useRef(0);
   // Map callbacks outlive renders, so they read the latest values from here.
-  const live = useRef({ events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe, alert });
-  live.current = { events, vessels, zones, planes, zoneStyles, strikes, expiryHours, vis, win: winH, power, globe, alert };
+  const live = useRef({ events, vessels, zones, planes, zoneStyles, strikes, expiryHours, eventsLoaded, vis, win: winH, power, globe, alert });
+  live.current = { events, vessels, zones, planes, zoneStyles, strikes, expiryHours, eventsLoaded, vis, win: winH, power, globe, alert };
 
   const inWindow = useMemo(() => events.filter((e) => Date.now() - e.ts < winH * 36e5), [events, winH]);
   const stats = useMemo(() => conflictStats(inWindow), [inWindow]);
@@ -232,7 +235,7 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
     // One marker per dot: the most important and up-to-date report for that place.
     // Saved Cuba strikes stay frozen with their first headline until they expire.
     const dots = dotsWithFrozenStrikes(evs, L.strikes, (e) => conflictFor(e)?.id ?? e.conflict, now, L.expiryHours);
-    const evFeatures = dots.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }));
+    const evFeatures = dots.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: strikeLook(e) ?? eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }));
     set('events', fc(evFeatures));
     set('evraw', fc(evFeatures)); // unclustered copy for the heatmap
     set('pulse', fc(dots.filter((e) => e.severity === 3 && now - e.ts < 6 * 36e5).map((e) => pt(e.lon, e.lat, {}))));
@@ -384,28 +387,48 @@ export default function MapTab({ active, canEdit = false, focus }: { active: boo
   }, [vis, sel, power]);
   useEffect(() => { if (active) setTimeout(() => map.current?.resize(), 0); }, [active]);
 
-  // A conflict tapped on Home: fly the map to that conflict and open its panel (most important report first).
+  // A conflict tapped on Home, or a place opened from a phone notification: fly the map there.
   useEffect(() => {
     if (!active || !focus || focus.n === focusDone.current) return;
-    focusDone.current = focus.n;
-    const s = focus.sel;
-    if (s.kind !== 'conflict') return;
-    const c = CONFLICTS.find((x) => x.id === s.id);
-    let at: { lon: number; lat: number; zoom: number } | undefined;
-    if (c) at = { lon: c.lon, lat: c.lat, zoom: c.zoom };
-    else {
-      const name = s.other ?? s.id;
-      const evs = live.current.events.filter((e) => e.conflict === name);
-      if (evs.length) at = { lon: evs.reduce((a, e) => a + e.lon, 0) / evs.length, lat: evs.reduce((a, e) => a + e.lat, 0) / evs.length, zoom: 5 };
-    }
-    pick(c ? { kind: 'conflict', id: c.id } : s);
     const m = map.current;
-    if (at && m) {
-      m.resize();
-      m.flyTo({ center: [at.lon, at.lat], zoom: at.zoom, essential: true });
+    if (!m) return;
+    const s = focus.sel;
+    if (s?.kind === 'conflict') {
+      focusDone.current = focus.n;
+      const c = CONFLICTS.find((x) => x.id === s.id);
+      let at: { lon: number; lat: number; zoom: number } | undefined;
+      if (c) at = { lon: c.lon, lat: c.lat, zoom: c.zoom };
+      else {
+        const name = s.other ?? s.id;
+        const evs = live.current.events.filter((e) => e.conflict === name);
+        if (evs.length) at = { lon: evs.reduce((a, e) => a + e.lon, 0) / evs.length, lat: evs.reduce((a, e) => a + e.lat, 0) / evs.length, zoom: 5 };
+      }
+      pick(c ? { kind: 'conflict', id: c.id } : s);
+      if (at) {
+        m.resize();
+        m.flyTo({ center: [at.lon, at.lat], zoom: at.zoom, essential: true });
+      }
+      return;
+    }
+    const p = focus.point;
+    if (!p) return;
+    const L = live.current;
+    const pool = [...L.events, ...L.strikes.filter((st) => strikeExpiry(st, L.expiryHours) > Date.now()).map((st) => st.best)];
+    const ev = p.id ? pool.find((e) => e.id === p.id) : undefined;
+    // On a cold start the reports arrive just after the map: wait for the first list before giving up.
+    if (!ev && p.id && !L.eventsLoaded) return;
+    focusDone.current = focus.n;
+    m.resize();
+    if (ev) {
+      pick({ kind: 'event', e: ev });
+      // Keep the report above the bottom sheet so its dot is not hidden under it.
+      const h = m.getContainer().clientHeight || window.innerHeight;
+      m.flyTo({ center: [ev.lon, ev.lat], zoom: 7, padding: { top: 0, bottom: Math.round(h * 0.3), left: 0, right: 0 }, essential: true });
+    } else {
+      pick(null, { lon: p.lon, lat: p.lat, zoom: 6 });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, focus]);
+  }, [active, focus, eventsLoaded]);
 
   // The screen padding that keeps the tall cloud above the hit point: the point sits lower on screen.
   const nukePad = () => {

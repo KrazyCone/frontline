@@ -58,10 +58,12 @@ self.addEventListener('notificationclick', (event) => {
       const all = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
       for (const c of all) {
         if ('focus' in c) {
-          c.focus();
+          try { c.focus(); } catch { /* keep the current page */ }
+          // Reload at the report's link; if the browser blocks that, ask the open app to go there.
           if ('navigate' in c) {
-            try { await c.navigate(url); } catch { /* keep the current page */ }
+            try { await c.navigate(url); return; } catch { /* fall through */ }
           }
+          try { c.postMessage({ type: 'open', url }); } catch { /* nothing else to try */ }
           return;
         }
       }

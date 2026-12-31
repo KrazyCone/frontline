@@ -17,17 +17,27 @@ const line = (c: CanvasRenderingContext2D, x1: number, y1: number, x2: number, y
 const dot = (c: CanvasRenderingContext2D, x: number, y: number, r: number) => {
   c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
 };
-const star = (points: number, outer: number, inner: number) =>
-  Array.from({ length: points * 2 }, (_, i) => {
-    const r = i % 2 ? inner : outer, a = (Math.PI * i) / points - Math.PI / 2;
-    return `${i ? 'L' : 'M'}${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`;
-  }).join('') + 'Z';
+/** Clean burst for a strike that happened: 8 sharp tips with curved sides, like a drawn 💥. */
+const burst = (points: number, outer: number, inner: number) => {
+  const at = (r: number, a: number) => `${(12 + r * Math.cos(a)).toFixed(2)} ${(12 + r * Math.sin(a)).toFixed(2)}`;
+  let d = '';
+  for (let i = 0; i < points; i++) {
+    const a = (Math.PI * 2 * i) / points - Math.PI / 2;
+    if (!i) d += `M${at(outer, a)}`;
+    d += `Q${at(inner, a + Math.PI / points)} ${at(outer, a + (Math.PI * 2) / points)}`;
+  }
+  return `${d}Z`;
+};
+const EXPLOSION = burst(8, 10.6, 4.6);
+/** The explosion glyph path, shared with the Cuba strike bar icon. */
+export const EXPLOSION_PATH = EXPLOSION;
 
 /** White glyphs for the event badges. */
 const GLYPH: Record<EventKind, Draw> = {
   airstrike: (c) => fill(c, 'M12 2c2 2 3 5 3 8v6l2.5 3v1.5H14l-2 2.5-2-2.5H6.5V19L9 16v-6c0-3 1-6 3-8z'),
+  missile: (c) => fill(c, 'M12 1.4c1.8 2 2.8 4.7 2.8 8v5l2.8 3.3v1.8l-3-.9-2.6 2.9-2.6-2.9-3 .9v-1.8l2.8-3.3v-5c0-3.3 1-6 2.8-8z'),
   battle: (c) => { c.lineWidth = 2.6; line(c, 5, 5, 19, 19); line(c, 19, 5, 5, 19); c.lineWidth = 2; line(c, 4, 9, 9, 4); line(c, 20, 9, 15, 4); },
-  explosion: (c) => fill(c, star(8, 10.5, 5)),
+  explosion: (c) => fill(c, EXPLOSION),
   naval: (c) => {
     c.lineWidth = 2; c.lineCap = 'round'; dot(c, 12, 5, 2);
     line(c, 12, 7, 12, 20); line(c, 8, 10, 16, 10);

@@ -8,7 +8,7 @@ import { AlertsProvider, useAlerts } from './lib/alerts';
 import { PrefsProvider } from './lib/prefs';
 import CubaTab from './tabs/Cuba';
 import Home from './tabs/Home';
-import MapTab from './tabs/MapTab';
+import MapTab, { type MapFocus } from './tabs/MapTab';
 import Settings from './tabs/Settings';
 import SummaryTab from './tabs/Summary';
 
@@ -52,10 +52,49 @@ function Gate() {
   );
 }
 
+/** Read the place from a notification link such as /?ev=abc&lat=23.14&lon=-82.36. */
+function pointFromLink(href: string): MapFocus['point'] | null {
+  try {
+    const u = new URL(href, window.location.origin);
+    if (!u.searchParams.has('lat') || !u.searchParams.has('lon')) return null;
+    const lat = Number(u.searchParams.get('lat'));
+    const lon = Number(u.searchParams.get('lon'));
+    if (!Number.isFinite(lat) || !Number.isFinite(lon) || Math.abs(lat) > 90 || Math.abs(lon) > 180) return null;
+    return { lat, lon, id: u.searchParams.get('ev') || undefined };
+  } catch {
+    return null;
+  }
+}
+
 function Shell({ user }: { user: User }) {
   const [tab, setTab] = useState<(typeof TABS)[number][0]>('map');
-  // A conflict tapped on Home: open the map tab, fly there and show its info panel.
-  const [focus, setFocus] = useState<{ sel: Sel; n: number } | null>(null);
+  // A conflict tapped on Home, or a place from a phone notification: open the map tab and fly there.
+  const [focus, setFocus] = useState<MapFocus | null>(null);
+  const openLink = (href: string) => {
+    const point = pointFromLink(href);
+    if (!point) return;
+    setFocus((p) => ({ point, n: (p?.n ?? 0) + 1 }));
+    setTab('map');
+  };
+  // A tap on a phone notification opens this page at the report's place. Clear the link after use.
+  useEffect(() => {
+    openLink(window.location.href);
+    if (window.location.search) {
+      try { window.history.replaceState(null, '', window.location.pathname + window.location.hash); } catch { /* keep the address */ }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // If the app is already open, the service worker can ask it to open the place without a reload.
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return;
+    const onMessage = (e: MessageEvent) => {
+      const d = e.data as { type?: string; url?: string } | null;
+      if (d?.type === 'open' && typeof d.url === 'string') openLink(d.url);
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const { err } = useData();
   const { alert, ack } = useAlerts();
   const seenAlert = useRef('');
@@ -71,6 +110,7 @@ function Shell({ user }: { user: User }) {
     if (sel) setFocus((p) => ({ sel, n: (p?.n ?? 0) + 1 }));
     setTab(t as never);
   };
+
   return (
     <>
       {err && <div className="banner">Data error: {err}</div>}

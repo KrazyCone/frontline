@@ -42,19 +42,23 @@ export function nuclearUse(text: string): boolean {
   return true;
 }
 
-/** True only when the AI check's JSON answer says the report is a real nuclear attack. */
-export const aiConfirmsNuclear = (out: unknown): boolean =>
+/** True only when an AI check's JSON answer is a clear yes: a real nuclear attack or a real strike. */
+const aiSaysReal = (out: unknown): boolean =>
   !!out && typeof out === 'object' && (out as { real?: unknown }).real === true;
+/** True only when the AI check's JSON answer says the report is a real nuclear attack. */
+export const aiConfirmsNuclear = aiSaysReal;
+/** True only when the AI check's JSON answer says the report is a real strike that happened. */
+export const aiConfirmsStrike = aiSaysReal;
 
 // ---- strikes ------------------------------------------------------------------------------------
 const STRIKE_TYPES = new Set(['airstrike', 'explosion', 'shelling', 'naval']);
 // Talk, reaction, planning or background reporting: never a new strike alert.
-const NOT_STRIKE = /\b(?:ceasefire|truce|peace (?:deal|talks)|protest\w*|demonstrat\w*|rally|vigil\w*|solidarity|sanctions?|condemn\w*|criticis\w*|criticiz\w*|spar\w*|diplomat\w*|united nations|security council|talk(?:s|ing)?|meeting|debate\w*|statement\w*|analysis|explainer|opinion|what we know|live updates?|latest|threat\w*|warns?|urges?|calls? for|called for|question\w*|concerns?|worr\w*|fears?|plans?|planned|planning|considers?|weigh\w*|mulls?|prepare\w*|ready to|set to|poised|expected|would|could|might|may|if|scenario|simulation|simulated|hypothetical|drills?|rehearsals?|exercises?|video|photos?|in maps)\b/i;
+const NOT_STRIKE = /\b(?:ceasefire (?:deal|talks?|agreement|plan|proposal|negotiations?|monitor\w*|hold\w*)|truce (?:deal|talks?|agreement)|peace (?:deal|talks)|protest\w*|demonstrat\w*|rally|vigil\w*|solidarity|sanctions?|condemn\w*|criticis\w*|criticiz\w*|spar\w*|diplomat\w*|united nations|security council|talk(?:s|ing)?|meeting|debate\w*|statement\w*|analysis|explainer|opinion|what we know|live updates?|latest|threat\w*|warns?|vows?|vowed|den(?:y|ies|ied)|defend(?:s|ed|ing)?|slams?|slammed|accus\w*|mock\w*|impeach\w*|high alert|huddles?|whether|urges?|calls? for|called for|question\w*|concerns?|worr\w*|fears?|plans?|planned|planning|considers?|weigh\w*|mulls?|prepare\w*|ready to|set to|poised|expected|would|could|might|may|if|scenario|simulation|simulated|hypothetical|drills?|rehearsals?|exercises?|video|photos?|in maps|prices?|markets?|stocks?)\b/i;
 // Weaker clues that only block the keyword fallback when the AI did not call the event a strike.
 const TALK_ONLY = /\b(?:calls?|called|faces?|facing|mounting|backs?|backing|evidence|slams?|slammed|worried|dwindle|disrupt\w*|ripple\w*|congress|senate|lawmakers|update[sd]?|live)\b/i;
 // A headline that itself reports a strike: an actor attacks or a strike hits / kills.
-const STRIKE_ACTOR = /\b(?:U\.?S\.?|United States|American|Russia|Russian|Israel|Israeli|Ukraine|Ukrainian|Iran|Iranian|NATO|Turkey|Turkish|China|Chinese|Saudi|Sudanese|Myanmar|Ethiopia|Ethiopian|Pakistan|India|Syria|Syrian|Iraq|Yemen|Houthis?|Moscow|Kyiv|Washington)\s+(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|hits?|bombed|shells?|shelled|attacks?|attacked|launches?|launched)\b/i;
-const STRIKE_EVENT = /\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|shelling|bombing|blast|explosion)\s+(?:hits?|kills?|killed|injures?|injured|wounds?|wounded|destroys?|destroyed|damages?|damaged|targets?|targeted|on)\b|\b(?:dead|killed|kills?|injured|injures?|wounded|wounds?)\b[^.]{0,60}\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|shelling|bombing|blast|explosion)\b/i;
+const STRIKE_ACTOR = /\b(?:U\.?S\.?|United States|American|Russia|Russian|Israel|Israeli|Ukraine|Ukrainian|Iran|Iranian|NATO|Turkey|Turkish|China|Chinese|Saudi|Sudanese|Myanmar|Ethiopia|Ethiopian|Pakistan|India|Syria|Syrian|Iraq|Yemen|Houthis?|Moscow|Kyiv|Washington)\s+(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|hits?|bombed|bombards?|bombarding|bombs?|shells?|shelled|shelling|attacks?|attacked|launches?|launched|pounds?|pounded|pounding|raids?|raided|blitz\w*)\b/i;
+const STRIKE_EVENT = /\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|shelling|bombing|bombardment|blast|explosion)\s+(?:hits?|kills?|killed|injures?|injured|wounds?|wounded|destroys?|destroyed|damages?|damaged|targets?|targeted|on|in)\b|\b(?:explosions?|blasts?)\s+(?:heard|reported)\b|\b(?:dead|killed|kills?|injured|injures?|wounded|wounds?)\b[^.]{0,60}\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|shelling|bombing|bombardment|blast|explosion)\b/i;
 
 /**
  * True only when a saved report really describes a new strike, not diplomacy, reactions, threats or plans.
@@ -68,6 +72,38 @@ export function isStrikeReport(e: Pick<Ev, 'title' | 'summary' | 'type' | 'power
   if (STRIKE_TYPES.has((e.type ?? '').toLowerCase())) return true;
   if (TALK_ONLY.test(title)) return false;
   return STRIKE_ACTOR.test(title) || STRIKE_EVENT.test(title);
+}
+
+// ---- map symbol: a strike that happened vs talk about a strike ---------------------------------
+// Words that usually mean the story is about a strike, not a new strike that happened.
+const STRIKE_TALK = /\b(?:famil(?:y|ies)|tourists?|residents?|stuck|flights?|travel\w*|expats?|prices?|markets?|stocks?|impeach\w*)\b/i;
+const STRIKE_PLAN = /\b(?:would|could|might|may|if|whether|plans?|planned|planning|weighs?|weighing|considers?|considering|mulls?|threat\w*|warns?|warned|fears?|urges?|urged|expected|poised|ready to|set to|possible|possibly|potential|speculat\w*|analysis|explainer|opinion|preview|hypothetical|scenario|simulation|war games?)\b/i;
+const STRIKE_AFTER = /\b(?:after|following|amid|over|since|before|despite)\s+(?:\w+\s+){0,3}(?:airstrikes?|air strikes?|drone strikes?|missile strikes?|strikes?|struck|attacks?|bombing|shelling)\b/i;
+const STRIKE_MENTION = /\b(?:airstrikes?|air strikes?|drone strikes?|missile strikes?|strikes?|struck|striking|shelling|shelled|bombard\w*|bombing|bombed|bombs?|blasts?|explosions?|attack(?:s|ed|ing)?|raids?|raided|missiles?|rockets?|drones?|warplanes?|jets?)\b/i;
+const STRIKE_HIT_EVENT = /\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|shelling|bombing|bombardment|blast|explosions?)\s+(?:hits?|rocks?|kills?|killed|injures?|injured|wounds?|wounded|destroys?|destroyed|damages?|damaged|targets?|targeted)\b|\b(?:dead|killed|kills?|injured|injures?|wounded|wounds?)\b[^.]{0,60}\b(?:airstrikes?|air strikes?|missile strikes?|drone strikes?|strikes?|struck|shelling|bombing|bombardment|blast|explosions?)\b|\b(?:explosions?|blasts?)\s+(?:heard|reported|rock|shook|hit|at|in)\b|\b(?:bombs?|missiles?|airstrikes?|drones?)\s+(?:started |began |were )?fall(?:ing)?\b/i;
+
+export type StrikeLook = 'explosion' | 'missile';
+
+/**
+ * Symbol for a report on the map. A strike that happened gets a clean explosion; a story that is
+ * only about a strike (reactions, talks, plans, protests, questions) gets a missile.
+ */
+export function strikeLook(e: Pick<Ev, 'title' | 'summary' | 'type' | 'power'>): StrikeLook | null {
+  if (e.power) return null;
+  const title = e.title ?? '';
+  const text = `${title}. ${e.summary ?? ''}`;
+  if (!STRIKE_MENTION.test(text) && !STRIKE_ACTOR.test(title) && !STRIKE_EVENT.test(title)) return null;
+  if (QUESTION_LEAD.test(title.trim()) || /\?\s*$/.test(title)) return 'missile';
+  if (STRIKE_PLAN.test(title)) return 'missile';
+  if (STRIKE_HIT_EVENT.test(text)) return 'explosion';
+  if (NOT_STRIKE.test(title) || STRIKE_TALK.test(text) || STRIKE_AFTER.test(title)) return 'missile';
+  if (STRIKE_ACTOR.test(title) || STRIKE_EVENT.test(title)) return 'explosion';
+  return 'missile';
+}
+
+/** Link that opens the app on the map at a report's place. Phone notification taps use it. */
+export function mapLink(e: Pick<Ev, 'id' | 'lat' | 'lon'>): string {
+  return `/?ev=${encodeURIComponent(e.id)}&lat=${Number(e.lat).toFixed(4)}&lon=${Number(e.lon).toFixed(4)}`;
 }
 
 // ---- same story from several outlets -----------------------------------------------------------
@@ -117,7 +153,7 @@ export function classifyEvent(e: Ev, now = Date.now(), hours = 72): EventNotice 
   if (nuclearUse(text)) {
     return {
       kind: 'nuclear', key: `nuclear|${e.id}`, eventId: e.id, tag: `nuclear-${e.id}`,
-      title: '☢ NUCLEAR ALERT', body: clip(title), url: '/',
+      title: '☢ NUCLEAR ALERT', body: clip(title), url: mapLink(e),
     };
   }
   const c = conflictFor(e);
@@ -126,7 +162,7 @@ export function classifyEvent(e: Ev, now = Date.now(), hours = 72): EventNotice 
   if (cubaLanding([e], now, hours) || usaLanding(e)) {
     return {
       kind: 'invasion', key: `invasion|${conflictKey}|${cell}`, eventId: e.id, tag: `invasion-${conflictKey}-${cell}`,
-      title: `Ground invasion reported: ${e.country || 'unknown'}`, body: clip(title), url: '/',
+      title: `Ground invasion reported: ${e.country || 'unknown'}`, body: clip(title), url: mapLink(e),
     };
   }
   if (isStrikeReport(e)) {
@@ -134,7 +170,7 @@ export function classifyEvent(e: Ev, now = Date.now(), hours = 72): EventNotice 
     const kind: NotifyKind = near ? 'cuba' : 'world';
     return {
       kind, key: `${kind}|${conflictKey}|${cell}`, eventId: e.id, tag: `${kind}-${conflictKey}-${cell}`,
-      title: `New strike: ${e.country || 'unknown'}`, body: clip(title), url: '/',
+      title: `New strike: ${e.country || 'unknown'}`, body: clip(title), url: mapLink(e),
     };
   }
   return null;

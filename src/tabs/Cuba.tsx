@@ -6,9 +6,10 @@ import Sheet, { type Sel } from '../components/Sheet';
 import { useData } from '../data';
 import { conflictFor } from '../lib/conflicts';
 import { AMERICAS_BOUNDS, CUBA_HOME_BOUNDS, checkedEt, cubaLanding, dotsWithFrozenStrikes, expiryLabel, inAmericas, isCubaEvent, strikeExpiry } from '../lib/cuba';
-import { addIcons } from '../lib/icons';
+import { EXPLOSION_PATH, addIcons } from '../lib/icons';
 import { RISK_LABEL, horizonLabel, nextHorizon, riskLevel, type Horizon } from '../lib/invasion';
 import { eventKind, planeKind, planeRank, shortType, vesselKindOf } from '../lib/kinds';
+import { strikeLook } from '../lib/notify';
 import { usePrefs } from '../lib/prefs';
 import { bestEvent } from '../lib/ranking';
 import { agoText, leftText } from '../lib/time';
@@ -37,14 +38,12 @@ const fc = (features: unknown[]) => ({ type: 'FeatureCollection', features });
 const isCubaCountry = (p: Record<string, unknown>) =>
   ['ISO_A3_EH', 'ISO_A3', 'ADM0_A3'].some((k) => String(p[k] ?? '') === 'CUB') || String(p.NAME ?? '') === 'Cuba';
 
-/** Small strike logo: an explosion with a missile above it. */
+/** Small strike logo: a clean explosion burst for a strike that happened. */
 function StrikeIcon() {
   return (
     <span className="strike-icon" aria-hidden="true">
-      <svg viewBox="0 0 20 22" width="16" height="18" focusable="false">
-        <path d="M10 .8c1.4 1.6 2 3.5 1.8 5.6l-.2 2.1H8.4l-.2-2.1C8 4.3 8.6 2.4 10 .8Z" fill="currentColor" />
-        <path d="M8.3 6.2 6.2 8.5l2.2-.4M11.7 6.2l2.1 2.3-2.2-.4" fill="currentColor" />
-        <path d="m10 9.6 1.2 1.8 2-.8-.6 2.1 2.1.7-1.7 1.4.7 2-2.2-.4-.9 2-.9-2-2.2.4.7-2-1.7-1.4 2.1-.7-.6-2.1 2 .8Z" fill="currentColor" />
+      <svg viewBox="0 0 24 24" width="16" height="16" focusable="false">
+        <path d={EXPLOSION_PATH} fill="currentColor" />
       </svg>
     </span>
   );
@@ -140,7 +139,7 @@ export default function CubaTab({ active }: { active: boolean }) {
     const evs = L.events.filter((e) => nowMs - e.ts < L.expiryHours * 36e5 && isCubaEvent(e) && inAmericas(e.lon, e.lat));
     // Saved strikes keep their first frozen headline on the dot until they expire.
     const dots = dotsWithFrozenStrikes(evs, L.strikes, (e) => conflictFor(e)?.id ?? e.conflict, nowMs, L.expiryHours).filter((e) => inAmericas(e.lon, e.lat));
-    set('cuba-events', fc(dots.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }))));
+    set('cuba-events', fc(dots.map((e) => pt(e.lon, e.lat, { id: e.id, severity: e.severity, kind: strikeLook(e) ?? eventKind(e.type, e.power), rank: e.severity * 1e13 + e.ts }))));
     set('cuba-planes', fc(L.planes.filter((p) => inAmericas(p.lon, p.lat)).map((p) => pt(p.lon, p.lat, {
       id: p.hex, kind: planeKind(p), trk: p.trk ?? 0, rank: planeRank(p), label: p.flight?.trim() || p.t || p.hex, ty: shortType(p),
     }))));

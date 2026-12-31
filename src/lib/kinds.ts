@@ -1,6 +1,6 @@
 /** Which icon an event, aircraft or vessel gets. Pure, so it can be tested without a browser. */
 
-export type EventKind = 'airstrike' | 'battle' | 'explosion' | 'naval' | 'ceasefire' | 'civilians' | 'protest' | 'power' | 'other';
+export type EventKind = 'airstrike' | 'missile' | 'battle' | 'explosion' | 'naval' | 'ceasefire' | 'civilians' | 'protest' | 'power' | 'other';
 
 export function eventKind(type: string | undefined, power?: boolean): EventKind {
   if (power) return 'power';
@@ -16,7 +16,7 @@ export function eventKind(type: string | undefined, power?: boolean): EventKind 
 }
 
 export const EVENT_LABEL: Record<EventKind, string> = {
-  airstrike: 'Air / drone strike', battle: 'Battle', explosion: 'Explosion / shelling', naval: 'Naval',
+  airstrike: 'Air / drone strike', missile: 'Strike news', battle: 'Battle', explosion: 'Explosion / shelling', naval: 'Naval',
   ceasefire: 'Ceasefire / diplomacy', civilians: 'Violence against civilians', protest: 'Protest / unrest', power: 'Power outage / grid', other: 'Other',
 };
 

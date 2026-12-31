@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NUCLEAR_NEWS_RE } from '../scripts/util';
-import { aiConfirmsNuclear, classifyEvent, nuclearUse, pushRepeats, sameStory, storySignature, usaLanding, wantsNotice } from '../src/lib/notify';
+import { aiConfirmsNuclear, aiConfirmsStrike, classifyEvent, mapLink, nuclearUse, pushRepeats, sameStory, storySignature, strikeLook, usaLanding, wantsNotice } from '../src/lib/notify';
 import type { Ev } from '../src/types';
 
 const ev = (n: number, o: Partial<Ev> = {}): Ev => ({
@@ -39,6 +39,58 @@ test('only a clear yes from the nuclear AI check confirms an alarm', () => {
   assert.equal(aiConfirmsNuclear({ real: 'true' }), false);
   assert.equal(aiConfirmsNuclear(null), false);
   assert.equal(aiConfirmsNuclear('yes'), false);
+});
+
+test('only a clear yes from the strike AI check confirms a strike alert', () => {
+  assert.equal(aiConfirmsStrike({ real: true, why: 'A reported missile strike hit the port' }), true);
+  assert.equal(aiConfirmsStrike({ real: false, why: 'A leader talking about strikes' }), false);
+  assert.equal(aiConfirmsStrike({ real: 'true' }), false);
+  assert.equal(aiConfirmsStrike(null), false);
+});
+
+test('notification links open the map at the report place', () => {
+  const now = Date.now();
+  const e = ev(30, { id: 'ev 30', title: 'US airstrike hits Havana port', country: 'Cuba', conflict: 'US-Cuba conflict', lat: 23.1383, lon: -82.3556, type: 'airstrike', ts: now });
+  const n = classifyEvent(e, now, 72);
+  assert.equal(n?.url, '/?ev=ev%2030&lat=23.1383&lon=-82.3556');
+  assert.equal(n?.url, mapLink(e));
+  const world = classifyEvent(ev(31, { title: 'Missile strike hits Kyiv power station', lat: 50.45, lon: 30.5234, type: 'shelling', ts: now }), now, 72);
+  assert.equal(world?.url, '/?ev=n31&lat=50.4500&lon=30.5234');
+});
+
+test('map symbols: an explosion for a strike that happened, a missile for talk about a strike', () => {
+  const hit = [
+    'US airstrike hits Havana port',
+    'Missile strike hits Kyiv power station',
+    'Explosions heard in Havana',
+    'US strikes Havana port',
+    'Russia bombards Kyiv with missiles hours before 2nd holiday ceasefire',
+    'At least 37 dead , 12 injured in Yemen air strike',
+    'Iran hits oil tanker as December attack toll grows',
+    'US hits Cuban military plant that officials said in April made fuel-saving stoves',
+  ];
+  for (const title of hit) assert.equal(strikeLook(ev(40, { title })), 'explosion', title);
+  const talk = [
+    'US and Cuban diplomats spar at United Nations over airstrikes',
+    "Cuba's president vows 'never to kneel' after US strike as tensions escalate",
+    'Trump weighs fresh major strikes on Iran amid tensions in Strait of Hormuz',
+    'Israel on high alert as Trump huddles with aides on whether to renew Iran strikes',
+    'Socialist protesters march toward Mar-a-Lago opposing U.S. strikes on Cuba',
+    'Miami-Cuba flights gradually return to normal after U.S. strikes',
+    'American couple stuck in Cuba after U.S. strikes',
+    'Key West tourists unfazed by U.S. strikes on Cuba just 90 miles away',
+    'Oil prices rise more than 2% after fresh Houthi strikes on Riyadh',
+    'Did Russia launch a missile strike on Kyiv?',
+    'Trump says more strikes on Cuba are possible',
+  ];
+  for (const title of talk) assert.equal(strikeLook(ev(41, { title })), 'missile', title);
+  const nk = ev(42, {
+    title: 'North Korean leader condemns US over Cuba, says nuclear weapons expansion protects his country',
+    summary: 'North Korean leader condemns US strikes on Cuba and defends nuclear weapons expansion.',
+  });
+  assert.equal(strikeLook(nk), 'missile');
+  assert.equal(strikeLook(ev(43, { title: 'Protesters rally in Kyiv' })), null);
+  assert.equal(strikeLook(ev(44, { title: 'Power outage in Kyiv', power: true })), null);
 });
 
 test('notifications sort new strikes into US-Cuba, world, invasion and nuclear alerts', () => {
@@ -98,11 +150,20 @@ test('diplomacy and reaction headlines never notify as a new strike, real strike
     'Could Cuba drones even reach Florida? Experts question Trump administration claims',
     'Trump was briefed on Israeli intelligence asserting a Cuba drone threat, sources say',
     'Punches thrown as masked thugs clash with protesters at Hands off Cuba demo in Glasgow',
+    'Israel on high alert as Trump huddles with aides on whether to renew Iran strikes',
+    "Cuba's president vows 'never to kneel' after US strike as tensions escalate",
+    'Oil prices rise more than 2% after fresh Houthi strikes on Riyadh',
+    'Havana denies talks with US, contradicts Trump\'s claims of ongoing contacts after Cuba strikes',
+    'Baton Rouge Protestors demand congress stops further U.S. Strikes on Cuba',
+    'Ro Khanna pushes to IMPEACH Trump over Cuba strikes',
   ];
   for (const title of falseOnes) {
     const e = ev(20, { title, country: 'United States', conflict: 'US-Cuba conflict', type: 'other', ts: now });
     assert.equal(classifyEvent(e, now, 72), null, title);
   }
+  // A real bombardment or hit still alerts even near a ceasefire or with an unusual verbiage.
+  assert.equal(classifyEvent(ev(25, { title: 'Russia bombards Kyiv with missiles hours before 2nd holiday ceasefire', country: 'Ukraine', conflict: 'Russia-Ukraine war', type: 'other', ts: now }), now, 72)?.kind, 'world');
+  assert.equal(classifyEvent(ev(26, { title: 'Iran hits oil tanker as December attack toll grows', country: 'Iran', conflict: 'US-Iran conflict', lat: 26.5, lon: 56.2, type: 'other', ts: now }), now, 72)?.kind, 'world');
   // Even if the AI tags a diplomacy story as an airstrike, the headline still blocks the alert.
   const tagged = ev(21, { title: 'US and Cuban diplomats spar at United Nations over airstrikes', country: 'United States', conflict: 'US-Cuba conflict', type: 'airstrike', ts: now });
   assert.equal(classifyEvent(tagged, now, 72), null);
