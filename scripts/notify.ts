@@ -107,10 +107,32 @@ const STRIKE_CHECK_SCHEMA = {
   },
   required: ['real', 'why'],
 };
-const STRIKE_CHECK_PROMPT = `Phones will ring with a strike alert only if the report below is real. Decide whether it reports an actual military strike or attack that has happened: an airstrike, missile or drone strike, bombing, shelling, raid or explosion that hit a place.
-Answer real=true only when the report says a strike or attack happened, for example warplanes, drones or missiles hit a place, a city or base was bombed or shelled, or people were killed or hurt in an attack.
-Answer real=false for anything else: leaders or officials talking, condemning, defending, warning, threatening or promising; diplomacy, meetings, sanctions, protests, rallies or statements; plans, orders, threats, possibilities or words like could, would or might; questions, analysis, opinion, explainers, live-update roundups, videos or maps about strikes; aid, evacuations, flights, tourists, families or reactions after a strike; general stories that only mention strikes in the background. If unsure, answer false.
+const STRIKE_CHECK_PROMPT = `Phones will ring with a strike alert only if the report below is a NEW military strike or attack that has just happened and hit people or places.
+Answer real=true only when the MAIN news of the report is that a strike or attack happened: warplanes, drones, missiles, bombs or shells hit a place; a city, port, base or ship was bombed, shelled or blasted; people were killed or hurt in an attack.
+Answer real=false for anything else, even when the words strike or attack appear in the headline. Always answer false for:
+- a leader, minister, president, prime minister, official, spokesman or country praising, welcoming, backing, supporting, thanking, congratulating, endorsing, defending, condemning, criticising, accusing, mocking, vowing, warning, threatening, urging, calling for, denying or commenting about a strike;
+- talk headlines such as "X praises Trump for military strikes on Cuba", "PM backs strikes", "world leaders react to strikes", "Cuba's president vows ...", "Israel on high alert";
+- diplomacy, meetings, sanctions, protests, rallies, vigils, statements or press conferences;
+- plans, orders, threats, warnings or possibilities: words like could, would, might, may, will, plans, weighs, considers, set to, expected, ready to or poised;
+- questions, analysis, opinion, explainers, previews, live-update roundups, videos or maps about strikes;
+- reactions or aftermath after a strike: flights resuming, returning or canceled, tourists, families, evacuations, aid, prices, markets, stocks or oil;
+- a story that only mentions strikes as background or context, such as "after strikes", "following strikes", "amid strikes", "for military strikes" or "over strikes";
+- a strike from long ago or from another conflict, mentioned only as background.
+If the report does not clearly and directly say that a strike or attack just hit people or places, answer real=false. If unsure, answer false. A false answer is always better than a wrong alarm.
 Report: `;
+
+// Belt and braces before the AI check: obvious talk and reaction headlines never ring, even if the
+// AI check says yes. Kept narrow so a real strike headline is not blocked by accident.
+const STRIKE_TALK_GUARD = /\b(?:prais\w*|hail\w*|laud\w*|applaud\w*|congratulat\w*|commend\w*|welcom\w*|thank\w*|endors\w*|condemn\w*|criticis\w*|criticiz\w*|accus\w*|mock\w*|vow(?:s|ed|ing)?|warn(?:s|ed|ing)?|threat(?:s|en\w*)|urges?|urged|backs?\s+(?:the\s+)?(?:strikes?|airstrikes?|attacks?|bombing|war)|support(?:s|ed|ing)?\s+(?:the\s+)?(?:strikes?|airstrikes?|attacks?|bombing|war)|react(?:s|ed|ing|ion\w*)?|respond(?:s|ed|ing)?|response|statement\w*|spokes(?:man|woman|person|people)|prime minister|foreign minister|defen[cs]e minister|on high alert|huddles?|live updates?|what we know|explainer|analysis|opinion|flights? (?:resume\w*|return\w*|cancel\w*)|prices? (?:rise|rises|jump|jumps|soar|soars|fall|falls)|markets?|stocks?)\b/i;
+
+// More talk/reaction/aftermath wording that must never ring.
+const STRIKE_TALK_GUARD2 = /\b(?:violat\w*|international law|not involved|not consulted|not part of|reject\w*|denounc\w*|fact[- ]?check|claims? about|footage|aftermath|protest\w*|rall(?:y|ies)|march\w*|gather\w*|oppos\w*|downed|shot down|shoot(?:s|ing)? down|intercept\w*|repel\w*|tourists?|travel\w*|full coverage|latest news|what happens next|what'?s next|misinformation|old video|video|photos?|blackout|power restored|embargo|general assembly|legality|discuss\w*|describes?|described|probe\w*|pray\w*|stuck|couples?)\b|\bden(?:y|ies|ied)\s+reports?\b|\b(?:are|is|were|was)\s+possible\b|\b(?:calls?|called|describes?|described)\b[^.]{0,60}\bescalat\w*|\bcalls?\b[^.]{0,40}\b(?:strikes?|airstrikes?|attacks?)\b|\b(?:says?|said|claims?|claimed|discuss\w*|describes?|described)\b[^.]{0,30}\b(?:strikes?|airstrikes?|attacks?|bombing|shelling)\b[^.]{0,50}\b(?:were|was|are|is)\b|\b(?:says?|said)\s+(?:it\s+|they\s+)?(?:killed|repelled|downed)\b|\b(?:flights?|airlines?)\s+(?:resume\w*|return\w*|normal)\b|\boil prices?\b|\bwatch:/i;
+
+/** True when a strike notice headline is clearly talk or a reaction, not a new strike. */
+export function strikeTalkOnly(e: Pick<Ev, 'title'>): boolean {
+  const t = e.title ?? '';
+  return STRIKE_TALK_GUARD.test(t) || STRIKE_TALK_GUARD2.test(t);
+}
 
 /**
  * One quick AI check before a strike alert. Same 6-second, no-retry rule as the nuclear check.
@@ -122,10 +144,10 @@ export async function aiStrikeCheck(e: Ev): Promise<boolean> {
     const out = await geminiQuick(STRIKE_CHECK_PROMPT + JSON.stringify(report), STRIKE_CHECK_SCHEMA);
     const real = aiConfirmsStrike(out);
     const why = typeof (out as { why?: unknown })?.why === 'string' ? ` (${String((out as { why: string }).why).slice(0, 80)})` : '';
-    console.log(`notify: AI strike check ${real ? 'confirmed' : 'rejected'}: ${clip(report.headline, 80)}${why}`);
+    console.log(`notify: AI strike check ${real ? 'confirmed' : 'rejected'}: ${clip(report.headline, 80)}${why} [${report.source || 'unknown'}]`);
     return real;
   } catch (err) {
-    console.warn(`notify: AI strike check failed, alert not sent: ${String((err as Error).message).slice(0, 140)}`);
+    console.warn(`notify: AI strike check failed, alert not sent: ${clip(report.headline, 80)}: ${String((err as Error).message).slice(0, 140)}`);
     return false;
   }
 }
@@ -186,15 +208,26 @@ export async function notifyEvents(events: Ev[]): Promise<void> {
       list.map(async (item) => {
         const k = item.n.kind;
         if (k === 'nuclear') return { item, ok: await aiNuclearCheck(item.e) };
-        if (k === 'cuba' || k === 'world') return { item, ok: await aiStrikeCheck(item.e) };
+        if (k === 'cuba' || k === 'world') {
+          if (strikeTalkOnly(item.e)) {
+            console.log(`notify: AI strike check rejected (talk rule): ${clip(item.e.title ?? '', 80)}`);
+            return { item, ok: false };
+          }
+          return { item, ok: await aiStrikeCheck(item.e) };
+        }
         return { item, ok: true };
       }),
     );
     const checked: typeof list = [];
     for (const { item, ok } of results) {
       if (ok) checked.push(item);
-      // Remember a rejected strike story so another outlet's copy is not checked and rung again.
-      else if (item.sig.length) { stories.push({ w: item.sig, ts: now }); rejectedStrike = true; }
+      else {
+        // Remember a rejected strike story so another outlet's copy is not checked and rung again.
+        if (item.n.kind === 'cuba' || item.n.kind === 'world') {
+          console.log(`notify: strike notice skipped (rejected): ${item.n.kind} | ${clip(item.e.title ?? '', 100)}`);
+        }
+        if (item.sig.length) { stories.push({ w: item.sig, ts: now }); rejectedStrike = true; }
+      }
     }
     list = checked;
   }

@@ -104,10 +104,12 @@ const NOT_PORT_TARGET = /\b(?:airports?|air bases?|airbases?|airfields?|air stat
 
 const norm = (s: string) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-const spotRe = (name: string) => new RegExp(`\\b${escape(name).replace(/\s+/g, '\\s+')}\\b`);
+// "Trinidad and Tobago" is a country, not the Cuban city of Trinidad.
+const NOT_TT = '(?!\\s+(?:and|&)\\s+tobago)';
+const spotRe = (name: string) => new RegExp(`\\b${escape(name).replace(/\s+/g, '\\s+')}${name === 'trinidad' ? NOT_TT : ''}\\b`);
 
 const US_CUBANS = /\b(?:american[- ]cubans?|cuban[- ]americans?|cuban (?:exiles?|diaspora|community)|cuban community in (?:the )?(?:us|u\.s\.?|united states)|cubans? (?:living )?(?:in|across) (?:the )?(?:us|u\.s\.?|united states))(?!\w)/;
-const REACTION = /\b(?:celebrat\w*|cheer\w*|joy\w*|rally|rallies|protest\w*|demonstrat\w*|march\w*|vigil\w*|gather\w*|react\w*|reaction\w*|support\w*|solidarity|wave\w*|flag\w*|honk\w*|part(?:y|ies)|festiv\w*|pray\w*|worr(?:y|ied|ies)|fear\w*|anxious|wait\w*|hope\w*|condemn\w*|oppos\w*|demand\w*|urge\w*|brace\w*|stockpil\w*)\b/;
+const REACTION = /\b(?:celebrat\w*|cheer\w*|joy\w*|rally|rallies|protest\w*|demonstrat\w*|march\w*|vigil\w*|gather\w*|react\w*|reaction\w*|support\w*|solidarity|wave\w*|flag\w*|honk\w*|part(?:y|ies)|festiv\w*|pray\w*|worr(?:y|ied|ies)|fear\w*|anxious|wait\w*|hope\w*|condemn\w*|oppos\w*|demand\w*|urge\w*|brace\w*|stockpil\w*|prais\w*|hail\w*|laud\w*|applaud\w*|congratulat\w*|commend\w*|thank\w*|welcome\w*|honou?r\w*|endors\w*|backs?|backed|backing)\b/;
 const AFFECTED = /\b(?:disrupt\w*|cancel\w*|suspend\w*|divert\w*|diversion\w*|flights?|airport|travelers?|airlines?|stranded|evacuat\w*)\b/;
 const US_PLACE_RE = new RegExp([...US_SPOTS.map((s) => s.name), 'florida', 'new jersey', 'texas', 'california', 'georgia', 'illinois', 'massachusetts', 'pennsylvania', 'north carolina', 'louisiana'].sort((a, b) => b.length - a.length).map((n) => `\\b${escape(n).replace(/\s+/g, '\\s+')}\\b`).join('|'));
 
@@ -116,11 +118,14 @@ const CUBA_RE = /\b(?:cuba|cuban|cuba's)\b|havana|la habana|guantanamo|santiago 
 const ATTACK_TYPE = /air|strike|explosion|shell|missile|drone|bomb/i;
 const US_ACTOR = /(?:\bus\b|\bu\.s\.?(?!\w)|\bunited states\b|\bamerican\b|\bpentagon\b|\btrump\b)/;
 const US_POLITICAL = /\b(?:house democrats?|house republicans?|senate|senators?|congress\w*|lawmakers?|white house|state department|pentagon|trump|biden|rubio|democrats?|republicans?|us officials?|u\.s\. officials?|administration)\b/;
-const POLITICS_REACTION = /\b(?:says?|said|tells?|told|announc\w*|plans?|planned|planning|calls?|called|caucus|emergency|brief\w*|hearing|vote|bill|statement|remarks|address|speech|press|conference|investigat\w*|probe|sanctions?|measures?|response|responds?|weigh\w*|mulls?|consider\w*|asks?|asked|wants?|warn\w*)\b/;
+const POLITICS_REACTION = /\b(?:says?|said|tells?|told|announc\w*|plans?|planned|planning|calls?|called|caucus|emergency|brief\w*|hearing|vote|bill|statement|remarks|address|speech|press|conference|investigat\w*|probe|sanctions?|measures?|response|responds?|weigh\w*|mulls?|consider\w*|asks?|asked|wants?|warn\w*|prais\w*|hail\w*|laud\w*|applaud\w*|congratulat\w*|commend\w*|thank\w*|welcome\w*|honou?r\w*|endors\w*|backs?|backed|backing|support\w*)\b/;
+// Titles where someone is talking or reacting rather than reporting a strike that just happened.
+const STRIKE_TALK_TITLE = /\b(?:prais\w*|hail\w*|laud\w*|applaud\w*|congratulat\w*|commend\w*|backs?|backed|backing|support\w*|thank\w*|welcome\w*|honou?r\w*|endors\w*|celebrat\w*|cheer\w*|condemn\w*|criticiz\w*|criticis\w*|slams?|slammed|accus\w*|defend\w*|den(?:y|ies|ied)|vows?|vowed|vowing|warns?|warned|warning|urges?|urged|urging|calls? for|called for|calling for|says?|said|saying|tells?|told|statements?|announc\w*|remarks?|speech|interview|reacts?|reacted|reaction\w*|responds?|responded|response|debate\w*|talks?|meeting|calls?|called|reject\w*|denounc\w*|violat\w*|international law|fact[- ]?check|claims? about|footage|aftermath|protest\w*|demonstrat\w*|march\w*|gather\w*|rall(?:y|ies)|oppos\w*|airlines?|flights?|tourists?|travel\w*|tourism|cruise\w*|prices?|oil prices?|markets?|stocks?|shares?|possible|possibility|could|might|would|whether|united nations|security council|pray\w*|stuck|couples?|question\w*|legality|what we know|live updates?|explainer|analysis|opinion|full coverage|latest(?: news)?|in maps|watch:|video|photos?|embargo|blackout|misinformation|probe\w*|describe\w*|discuss\w*|general assembly|repel\w*|shoot(?:s|ing)? down)\b/i;
+const TRINIDAD_TOBAGO = /\btrinidad\s+(?:and|&)\s+tobago\b/i;
 const WASHINGTON = { lat: 38.9072, lon: -77.0369 };
-const CUBA_TARGET_RE = new RegExp(`\\b(?:${CUBA_SPOTS.map((s) => escape(s.name).replace(/\s+/g, '\\s+')).join('|')})\\b`);
+const CUBA_TARGET_RE = new RegExp(`\\b(?:${CUBA_SPOTS.map((s) => escape(s.name).replace(/\s+/g, '\\s+') + (s.name === 'trinidad' ? NOT_TT : '')).join('|')})\\b`);
 const DIRECT_ACTION = /\b(?:launches?|launched|conducts?|conducted|carries out|carried out|strikes?|airstrikes?|struck|attacks?|attacked|bombs?|bombed|hits?|hit)\b/;
-const SOFT_BEFORE = /\b(?:says?|said|warns?|warned|threatens?|threatened|urges?|urged|calls?|called|plans?|planned|planning|weighs?|weighing|could|might|may|possible|condemn\w*|slam\w*|blast\w*|criticiz\w*|react\w*|celebrat\w*|rally|protest\w*|gather\w*|asks?|asked|wants?|mulls?|considers?|if|whether)\b/;
+const SOFT_BEFORE = /\b(?:says?|said|warns?|warned|threatens?|threatened|urges?|urged|calls?|called|plans?|planned|planning|weighs?|weighing|could|might|may|possible|condemn\w*|slam\w*|blast\w*|criticiz\w*|react\w*|celebrat\w*|rally|protest\w*|gather\w*|asks?|asked|wants?|mulls?|considers?|prais\w*|hail\w*|laud\w*|applaud\w*|congratulat\w*|commend\w*|backs?|backed|backing|support\w*|thank\w*|welcome\w*|honou?r\w*|endors\w*|defend\w*|vows?|vowed|if|whether)\b/;
 
 /** True when the headline itself announces a US strike action on Cuba (not a reaction or a plan). */
 function strikeActionTitle(title: string): boolean {
@@ -143,10 +148,16 @@ export function placementFix(e: PlaceInput): PlaceFix | null {
   const text = norm(`${e.title} ${e.summary ?? ''}`);
   const cubaRelated = CUBA_RE.test(text) || conflictFor({ title: e.title, country: e.country ?? '', conflict: e.conflict })?.id === 'cuba' || /^cuba$/i.test((e.country ?? '').trim());
   if (!cubaRelated) return null;
+  // Questions and speculation are not planted on a Cuban port.
+  if (/^(?:did|has|have|is|are|was|were|will|would|could|should|can|why|how|what|where|when|who)\b/i.test(e.title.trim()) || /\?\s*$/.test(e.title.trim())) return null;
 
   // 1. American Cuban / Cuban American reactions and US-based stories belong in the US city, not Cuba.
   // Decide from the headline, so a strike story that only mentions Miami flights in its summary stays on the port.
   const directStrike = strikeActionTitle(title);
+  // A third-country story that only mentions Trinidad and Tobago is not a strike in Cuba.
+  if (TRINIDAD_TOBAGO.test(title) && !directStrike) return { lat: 10.6667, lon: -61.5167, country: 'Trinidad and Tobago' };
+  // A direct US strike headline with a trailing attribution ("..., Trump says") still pins to Cuba.
+  const talk = !directStrike && STRIKE_TALK_TITLE.test(title);
   if (!directStrike) {
     const usDiaspora = US_CUBANS.test(title) || (US_PLACE_RE.test(title) && (REACTION.test(title) || AFFECTED.test(title) || /\bcuban\w*\b/.test(title)));
     const usPolitics = US_POLITICAL.test(title) && (REACTION.test(title) || POLITICS_REACTION.test(title));
@@ -161,7 +172,7 @@ export function placementFix(e: PlaceInput): PlaceFix | null {
   // 2. US strikes on Cuba go on the named target (port first), else Havana port.
   const attackInTitle = ATTACK.test(title);
   const usActor = US_ACTOR.test(title);
-  if (usActor && attackInTitle) {
+  if (!talk && usActor && attackInTitle) {
     const spot = findSpot(text, CUBA_SPOTS);
     if (!spot) return { lat: 23.1383, lon: -82.3556, country: 'Cuba' };
     if (PORT_WORD.test(text) && spot.port) return { lat: spot.port.lat, lon: spot.port.lon, country: 'Cuba' };
@@ -169,7 +180,7 @@ export function placementFix(e: PlaceInput): PlaceFix | null {
     const target = spot.port ?? spot;
     return { lat: target.lat, lon: target.lon, country: 'Cuba' };
   }
-  if (attackInTitle || ATTACK_TYPE.test(e.type ?? '')) {
+  if (!talk && (attackInTitle || ATTACK_TYPE.test(e.type ?? ''))) {
     const spot = findSpot(text, CUBA_SPOTS);
     if (spot) {
       const target = !NOT_PORT_TARGET.test(text) && spot.port ? spot.port : spot;

@@ -4,6 +4,7 @@ import { db } from '../firebase';
 import { CONFLICTS, colorFor, conflictFor, conflictStats, levelOf } from '../lib/conflicts';
 import { sameCountry } from '../lib/countries';
 import { EVENT_LABEL, VESSEL_LABEL, eventKind, vesselKindOf } from '../lib/kinds';
+import { strikeLook } from '../lib/notify';
 import { FUEL, accessColor, type Power } from '../lib/power';
 import { bestEvent } from '../lib/ranking';
 import { EASTERN_TZ, ago, agoText } from '../lib/time';
@@ -59,6 +60,15 @@ function Tabs({ names, children }: { names: string[]; children: (tab: string) =>
   );
 }
 
+/** Label under a headline. Talk about a strike says "Strike news" to match its missile symbol. */
+function typeLabel(e: Ev): string {
+  const k = eventKind(e.type, e.power);
+  const look = strikeLook(e);
+  if (look === 'missile') return EVENT_LABEL.missile;
+  if (look === 'explosion' && !['airstrike', 'explosion', 'shelling', 'naval', 'civilians'].includes(k)) return 'Strike';
+  return EVENT_LABEL[k];
+}
+
 function EventList({ list, pick, limit = 60 }: { list: Ev[]; pick: Props['pick']; limit?: number }) {
   if (!list.length) return <p className="muted">No events in the last 3 days.</p>;
   return (
@@ -66,7 +76,7 @@ function EventList({ list, pick, limit = 60 }: { list: Ev[]; pick: Props['pick']
       {list.slice(0, limit).map((e) => (
         <article key={e.id} className="row click" onClick={() => pick({ kind: 'event', e }, { lon: e.lon, lat: e.lat, zoom: 7 })}>
           <b>{e.title}</b>
-          <small className="muted">{EVENT_LABEL[eventKind(e.type, e.power)]} · {e.source} · {ago(e.ts)}</small>
+          <small className="muted">{typeLabel(e)} · {e.source} · {ago(e.ts)}</small>
         </article>
       ))}
     </>
@@ -78,7 +88,7 @@ function TopReport({ e, pick }: { e?: Ev; pick: Props['pick'] }) {
   if (!e) return <p className="muted">No reports in the last 3 days.</p>;
   return (
     <article className="row click top-report" onClick={() => pick({ kind: 'event', e }, { lon: e.lon, lat: e.lat, zoom: 7 })}>
-      <small className="muted">{EVENT_LABEL[eventKind(e.type, e.power)]} · {e.source} · {ago(e.ts)}</small>
+      <small className="muted">{typeLabel(e)} · {e.source} · {ago(e.ts)}</small>
       <b>{e.title}</b>
       {e.summary && <p>{e.summary}</p>}
     </article>
@@ -359,7 +369,7 @@ export default function Sheet({ sel, events, power, zoneStyles, canEdit, close, 
     body = (
       <>
         <h3>{e.title}</h3>
-        <p className="muted">{EVENT_LABEL[eventKind(e.type, e.power)]} · {e.country} · {e.source} · {agoText(e.ts)}</p>
+        <p className="muted">{typeLabel(e)} · {e.country} · {e.source} · {agoText(e.ts)}</p>
         {e.summary && <p>{e.summary}</p>}
         {c && <button onClick={() => pick({ kind: 'conflict', id: c.id }, { lon: c.lon, lat: c.lat, zoom: c.zoom })}>More on {conflictName}</button>}{' '}
         {e.url && <a href={e.url} target="_blank" rel="noreferrer">Source ↗</a>}

@@ -51,8 +51,10 @@ type StrikeInput = Pick<Ev, 'title' | 'type' | 'ts' | 'lat' | 'lon' | 'severity'
 const ATTACK_TYPES = new Set(['airstrike', 'explosion', 'shelling']);
 // Clear attack wording for reports that were typed as something else.
 const EXPLICIT_ATTACK = /\b(?:airstrikes?|air strikes?|missile (?:strikes?|attacks?)|drone (?:strikes?|attacks?)|strikes? (?:on|hit|hits)|struck|bombed|bombing|explosions?|shelling|shelled|hit by|destroyed by|attack on)\b/i;
-// Stories about the aftermath, reactions or summaries are not a new strike or a real attack report.
-const NOT_A_STRIKE = /\b(?:families living|told to avoid|embassy|consulate|celebrat\w*|flooded|hail|condemn\w*|sever\w*|diplomatic relations|justif\w*|shifting|defen[ds]\w*|protest\w*|rally|live updates|what we know|what to know|here'?s what|explain\w*|maps? and charts|analysis|opinion|situation on the ground|concern(?:s|ed)?|slams?|blasts?|accuses?|violation|aggression|sanctions?|evacuat\w*|shelter|urges?|calls? (?:for|on)|demands?|warns?|threatens?|reaction\w*|responds?|response)\b/i;
+// Stories about the aftermath, reactions, praise, official statements or summaries are not a new strike or a real attack report.
+const NOT_A_STRIKE = /\b(?:families living|told to avoid|embassy|consulate|celebrat\w*|flooded|hail|condemn\w*|sever\w*|diplomatic relations|justif\w*|shifting|defen[ds]\w*|protest\w*|rally|live updates|what we know|what to know|here'?s what|explain\w*|maps? and charts|analysis|opinion|situation on the ground|concern(?:s|ed)?|violation|aggression|sanctions?|evacuat\w*|shelter|urges?|calls? (?:for|on)|demands?|warns?|threatens?|reaction\w*|responds?|response|prais(?:e|es|ed|ing)|hail(?:s|ed|ing)?|laud(?:s|ed|ing)?|applaud(?:s|ed|ing)?|congratulat\w*|commend\w*|endors\w*|thanks?|thanked|honou?r\w*|cheer\w*|tribute|welcom\w*|backs?|backed|backing|supports?|supported|vows?|vowed|pledges?|promises?|swears?)\b|\b(?:for|over|against)\s+(?:\w+\s+){0,2}(?:military\s+|recent\s+|deadly\s+|aerial\s+)?(?:strikes?|airstrikes?|attacks?|bombing)\b|\b(?:prime minister|foreign minister|defen[cs]e minister|health minister|interior minister|minister|premier|chancellor|vice president|president|spokes(?:man|woman|person)|official|leaders?|lawmakers?|senators?|diplomat|envoy|ambassador)\b[^.]{0,80}\b(?:says?|said|tells?|told|calls?|called|urges?|urged|vows?|vowed|warns?|warned|condemns?|condemned|slams?|slammed|accuses?|accused|denies|denied|defends?|defended|prais(?:e|es|ed|ing)|hail(?:s|ed|ing)?|laud(?:s|ed|ing)?|welcom\w*|rejects?|rejected|dismiss\w*|criticiz\w*|criticis\w*|reacts?|reacted|responds?|responded|announces?|announced|questions?|questioned)\b/i;
+// Statements, denials, fact checks and aftermath stories that older rules let freeze as a strike.
+const NOT_A_STRIKE_MORE = /\b(?:violat\w*|international law|not involved|not consulted|not part of|reject\w*|denounc\w*|fact[- ]?check|claims? about|footage|aftermath|marches?|marched|marching|gathers?|gathered|gathering|oppos\w*|downed|shot down|shoot(?:s|ing)? down|intercept\w*|repel\w*|tourists?|travel\w*|tourism|prices?|oil prices?|markets?|stocks?|shares?|(?:are|is|were|was)\s+possible|stuck|pray\w*|question\w*|legality|embargo|what happens next|what'?s next|full coverage|latest news|latest updates?|in maps|watch:|misinformation|old video|video|photos?|blackout|power restored|general assembly|debate\w*|probe\w*|criticiz\w*|criticis\w*|discuss\w*|describes?|described)\b|\bden(?:y|ies|ied)\s+reports?\b|\b(?:calls?|called|describes?|described)\b[^.]{0,60}\bescalat\w*|\b(?:says?|said|claims?|claimed|discuss\w*|describes?|described)\b[^.]{0,30}\b(?:strikes?|airstrikes?|attacks?|bombing|shelling)\b[^.]{0,50}\b(?:were|was|are|is)\b|\bofficials?\b[^.]{0,80}\b(?:says?|said|tells?|told|calls?|called|urges?|urged|vows?|vowed|warns?|warned|condemns?|condemned|slams?|slammed|accuses?|accused|denies|denied|defends?|defended|prais(?:e|es|ed|ing)|rejects?|rejected|dismiss\w*|criticiz\w*|criticis\w*|reacts?|reacted|responds?|responded|describe\w*|discuss\w*)\b|\b(?:flights?|airlines?)\s+(?:resume\w*|return\w*|normal)\b|\bairlines?\s+(?:cancel\w*|suspend\w*|halt\w*|divert\w*)\b|\b(?:slams?|slammed|blasts?|accuses?|accused)\b\s+(?:the\s+)?(?:US|U\.S\.?|American|Trump|Washington|Israel|Israeli|Russia|Russian|strikes?|airstrikes?|attacks?|bombing|decision|plan)\b/i;
 const NOT_AN_ATTACK = /\b(?:after|following|amid|ahead of|families|embassy|consulate|warns?|urges?|condemn\w*|says|said|claims?|denies|denied|celebrat\w*|hail|reacts?|protests?|rally|live updates|what we know|explainer|analysis|opinion|situation on the ground|justify|defends?|threat|talks?|diplomatic|relations|evacuat\w*|shelter|drills?|rehearsals?|exercises?|training)\b/i;
 // Conditional, planned or speculative wording anywhere is never a strike or a landing.
 const SPECULATION = /\b(?:would|could|might|may|if|whether|weighs?|weighing|mulls?|considers?|considering|plans?|planned|planning|prepares?|preparing|expected|poised|ready to|set to|fears?|braces?|threatens?|urges?|urged|should|must|what if|possible|possibly|potential|speculat\w*|analysis|explainer|opinion|preview|hypothetical|scenario|simulation|war games?)\b/i;
@@ -63,7 +65,8 @@ export function isCubaStrike(e: StrikeInput, now = Date.now(), hours = STRIKE_HO
   if (e.power || now - e.ts > hours * 36e5) return false;
   if (!isCubaEvent(e) || !inCuba(e)) return false;
   const t = e.title;
-  if (NOT_A_STRIKE.test(t) || SPECULATION.test(t) || OPENING_WARN.test(t)) return false;
+  if (QUESTION_LEAD.test(t.trim()) || /\?\s*$/.test(t)) return false;
+  if (NOT_A_STRIKE.test(t) || NOT_A_STRIKE_MORE.test(t) || SPECULATION.test(t) || OPENING_WARN.test(t)) return false;
   if (ATTACK_TYPES.has(e.type)) return true;
   return EXPLICIT_ATTACK.test(t) && !NOT_AN_ATTACK.test(t);
 }
@@ -135,8 +138,10 @@ const samePlaceAsStrike = (s: Strike, p: { lat: number; lon: number }) => cellOf
  */
 export function mergeStrikes(existing: Strike[], fresh: Ev[], now = Date.now(), hours = STRIKE_HOURS): { items: Strike[]; added: number } {
   const keepMs = normalizeExpiryHours(hours) * 36e5;
+  // Re-check saved strikes against the current rules: a false strike frozen by an older rule set
+  // (for example a reaction or praise story) is dropped right away instead of staying for 3 days.
   const items = existing
-    .filter((s) => s.firstTs + keepMs > now)
+    .filter((s) => s.firstTs + keepMs > now && isCubaStrike(s.best, now, hours))
     .map((s) => (s.expiresAt === s.firstTs + keepMs ? s : { ...s, expiresAt: s.firstTs + keepMs }));
   let added = 0;
   for (const list of strikeGroups(fresh, now, hours)) {

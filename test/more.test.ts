@@ -495,6 +495,25 @@ test('Cuba stories go to the US reaction city and strikes go on the named Cuban 
   assert.deepEqual([havana?.lat, havana?.lon, havana?.country], [23.1383, -82.3556, 'Cuba']);
   const cubaOnly = place('US strikes Cuba');
   assert.deepEqual([cubaOnly?.lat, cubaOnly?.lon], [23.1383, -82.3556]);
+  // "Trinidad and Tobago" is a country, not the Cuban city of Trinidad.
+  const trinidad = place('Trinidad and Tobago prime minister praises Trump for military strikes on Cuba');
+  assert.deepEqual([trinidad?.lat, trinidad?.lon, trinidad?.country], [10.6667, -61.5167, 'Trinidad and Tobago']);
+  const cubanTrinidad = place('US strikes Trinidad port, Cuba');
+  assert.deepEqual([cubanTrinidad?.lat, cubanTrinidad?.lon, cubanTrinidad?.country], [21.75, -79.98, 'Cuba']);
+  // Statements, fact checks, protests and prices are not placed on a Cuban port.
+  for (const title of [
+    'China calls US strikes on Cuba a serious escalation',
+    'Fact check: Claims about US strikes on Cuba',
+    'Cuba releases footage of aftermath of US strike',
+    'Protesters march to Mar-a-Lago opposing US strikes on Cuba',
+    'Oil prices rise more than 2% after fresh strikes on Cuba',
+    'Russia says US strikes on Cuba violate international law',
+    'Pope prays for peace after US strikes on Cuba',
+    'American couple stuck in Cuba after U.S. strikes',
+    "Did the US strike Cuba's main port?",
+    'Explainer: Why did the US strike Cuba?',
+    'Caribbean tourism fears grow after US strikes on Cuba',
+  ]) assert.equal(place(title), null, title);
   const trumpSaysStrike = place('US launches strike against Cuba, Trump says');
   assert.deepEqual([trumpSaysStrike?.lat, trumpSaysStrike?.lon], [23.1383, -82.3556]);
   // US political reactions and plans belong in Washington, not on a Cuban port.
@@ -548,6 +567,27 @@ test('expiry setting is editable and frozen strike headlines stay until it ends'
   assert.equal(long.items[0].reports, 1);
   assert.equal(long.items[0].expiresAt, t0 + 168 * 36e5);
   assert.equal(mergeStrikes(initial, [], t0 + 168 * 36e5 + 6e4, 168).items.length, 0);
+  // A reaction story is never frozen as a Cuba strike, and a saved false strike is dropped on re-check.
+  const reaction = rep('x', 'Trinidad and Tobago prime minister praises Trump for military strikes on Cuba', t0, 2);
+  assert.equal(cubaStrikes([reaction], t0 + 36e5).length, 0);
+  for (const title of [
+    'China calls US strikes on Cuba a serious escalation',
+    'Fact check: Claims about US strikes on Cuba',
+    'Cuba releases footage of aftermath of US strike',
+    'Oil prices rise more than 2% after fresh strikes on Cuba',
+    'US officials deny reports of civilian casualties in Cuba strike',
+    'Pentagon says strikes on Cuba were limited and precise',
+    'Airline cancels flights to Cuba after US strikes',
+    'Cuba blackout after US strikes: power restored',
+    'US strikes on Cuba: full coverage',
+    'Pope prays for peace after US strikes on Cuba',
+    "Did the US strike Cuba's main port?",
+    'Human Rights Watch criticizes US strikes on Cuba',
+    'China slams US strikes on Cuba',
+  ]) assert.equal(cubaStrikes([rep('x', title, t0, 2)], t0 + 36e5).length, 0, title);
+  assert.equal(cubaStrikes([rep('x', 'Blast hits Havana port', t0, 2)], t0 + 36e5).length, 1);
+  const forged = { ...initial[0], best: { ...initial[0].best, title: reaction.title } };
+  assert.equal(mergeStrikes([forged], [], t0 + 36e5, 72).items.length, 0);
 });
 
 test('new reports of a strike do not replace its frozen dot but still reach the event list', () => {

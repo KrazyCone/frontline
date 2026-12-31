@@ -8,6 +8,7 @@ import type { Ev, Strike } from '../src/types';
 import { cubaLanding, cubaStrikes, inCuba, isCubaEvent, mergeStrikes, normalizeExpiryHours } from '../src/lib/cuba';
 import { placementFix, refineEventPlacement, refineStrikePlacement } from '../src/lib/place';
 import { Transient, db, gemini } from './lib';
+import { isStrikeReport } from '../src/lib/notify';
 import { notifyEvents } from './notify';
 import { CONFLICT_RE, NUCLEAR_NEWS_RE, POWER_RE, gdeltTs, headlineKey, isEnglish, parseBsky, parseGoogleNews, parseRss, vesselKind } from './util';
 
@@ -51,7 +52,7 @@ const GDELT =
 const MAJOR_STORY_RE = /\b(strikes?|airstrikes?|invasion|invades?|declares? war|major (?:attack|strike|escalation|offensive)|military (?:strike|attack|operation)|explosions?|killed|mass casualties|ceasefire|nuclear|nukes?|atomic)\b/i;
 // Bump when the triage prompt changes. The next run then re-checks current feed items once,
 // so a major story missed by an older prompt still reaches the map.
-const PROMPT_VERSION = 3;
+const PROMPT_VERSION = 4;
 
 const get = async (u: string) => {
   // A slow or stuck feed must not hold back the news run and its alerts.
@@ -62,10 +63,15 @@ const get = async (u: string) => {
 
 const PROMPT = `You triage news headlines for a global conflict and energy tracker. For each numbered headline decide whether it reports (a) a specific armed-conflict event (attack, strike, clash, shelling, military movement, invasion, explosions, casualties, ceasefire news) or (b) a blackout, major power outage, or damage to power plants, substations or the electricity grid anywhere in the world (war, storm, sabotage or technical failure).
 Return a JSON array with one object per headline: {"i":number,"relevant":boolean,"lat":number,"lon":number,"country":string,"conflict":string,"type":"airstrike"|"battle"|"explosion"|"shelling"|"naval"|"ceasefire"|"civilians"|"protest"|"other","severity":1|2|3,"power":boolean,"summary":string}.
-lat/lon = the exact place where the reported event happened, NOT where the article was written and NOT the attacker's capital. Rules: (1) For a strike, attack, bombing or explosion on Cuba, use the specific target named in the headline or summary (a port, harbor, shipyard, base, airport, refinery or city in Cuba). A strike on a Cuban port goes on that port. If the text only says "US strikes Cuba" and names no place, use Havana port (23.1383, -82.3556); never use Washington. (2) For a reaction, celebration, protest, vigil, statement, flight disruption or any event by American Cubans or Cuban Americans in the United States, use the US city where it happened and set country to "United States" (for example Miami or Hialeah, Florida = 25.76, -80.19); never place a US celebration or protest inside Cuba. US officials and politicians reacting or speaking about Cuba (Congress, Senate, House, White House, Pentagon) belong in Washington, D.C. (38.91, -77.04). (3) For all other events use the named city, else the capital of the country where it happened. country = the country where it happened (common English name). conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war", "US-Cuba conflict"; keep the same name for the same conflict across headlines; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation such as one country launching military strikes on another; 2 notable; 1 minor. Mark a major military strike, invasion, or attack relevant even if the headline says details are still emerging or it is a live update. (4) If a report says a nuclear weapon was launched, used, detonated or hit somewhere, set relevant true, severity 3 and type "explosion", and put lat/lon on the target or hit place (for example New York City = 40.71, -74.01). Nuclear threats, tests, power plants and policy talks are not a nuclear strike. If not relevant, set relevant false and use 0 / "" for the rest.
+lat/lon = the exact place where the reported event happened, NOT where the article was written and NOT the attacker's capital. Rules: (1) For a strike, attack, bombing or explosion on Cuba, use the specific target named in the headline or summary (a port, harbor, shipyard, base, airport, refinery or city in Cuba). A strike on a Cuban port goes on that port. If the text only says "US strikes Cuba" and names no place, use Havana port (23.1383, -82.3556); never use Washington. (2) For a reaction, celebration, protest, vigil, statement, flight disruption or any event by American Cubans or Cuban Americans in the United States, use the US city where it happened and set country to "United States" (for example Miami or Hialeah, Florida = 25.76, -80.19); never place a US celebration or protest inside Cuba. US officials and politicians reacting or speaking about Cuba (Congress, Senate, House, White House, Pentagon) belong in Washington, D.C. (38.91, -77.04). A reaction or statement by another country's leader belongs in that leader's country, not in Cuba: for example "Trinidad and Tobago prime minister praises Trump for military strikes on Cuba" happened in Trinidad and Tobago (Port of Spain = 10.67, -61.52), country "Trinidad and Tobago", type "other". Never match a place name inside a different country's name (Trinidad and Tobago is not Trinidad, Cuba). (3) For all other events use the named city, else the capital of the country where it happened. country = the country where it happened (common English name). conflict = short stable name such as "Russia-Ukraine war", "Gaza war", "Sudan civil war", "US-Cuba conflict"; keep the same name for the same conflict across headlines; use "" for a power outage that has nothing to do with an armed conflict. power = true when the report is about electricity supply or infrastructure. summary = neutral, max 25 words. severity: 3 mass casualties, nationwide blackout or major escalation such as one country launching military strikes on another; 2 notable; 1 minor. Mark a major military strike, invasion, or attack relevant even if the headline says details are still emerging or it is a live update. (4) If a report says a nuclear weapon was launched, used, detonated or hit somewhere, set relevant true, severity 3 and type "explosion", and put lat/lon on the target or hit place (for example New York City = 40.71, -74.01). Nuclear threats, tests, power plants and policy talks are not a nuclear strike. If not relevant, set relevant false and use 0 / "" for the rest. (5) A story that is only ABOUT a strike is not a strike event: praise, thanks, condemnation, criticism, statements, warnings, threats, plans, questions, analysis, opinion, protests, aid, flights, prices and reactions after a strike must never get type "airstrike", "explosion", "shelling" or "naval". If such a story is saved at all, use type "other" and put lat/lon where the statement or reaction happened. Reserve airstrike/explosion/shelling/naval for reports that a strike, bombing, shelling or explosion actually happened and hit a place or people.
 Headlines in any language other than English are never relevant: set relevant false for them.
 Headlines:
 `;
+
+// Triage types that claim a strike happened. Reactions saved with one of these become "other".
+const STRIKE_LIKE_TYPE = /^(?:air\s*\/?\s*drone\s*strike|air\s*strike|airstrike|drone\s*strike|missile\s*strike|missile|strike|strikes|explosion|shelling|naval|bombing|artillery)$/i;
+// Clear reaction or opinion wording. A backup in case the shared strike check ever lets one through.
+const STRIKE_REACTION_TITLE = /\b(?:prais(?:e|es|ed|ing)|hail(?:s|ed|ing)?|laud(?:s|ed|ing)?|applaud\w*|congratulat\w*|commend\w*|denounc\w*|condemn\w*|criticis\w*|criticiz\w*|endors\w*|welcom\w*|reacts?|reaction\w*|responds?|response)\b/i;
 
 // A report needs a place and a country. A missing conflict name is filled in from the country below.
 const valid = (o: any) =>
@@ -138,13 +144,16 @@ async function news() {
         const power = o.power === true;
         const conflict = String(o.conflict ?? '').trim() || (power ? '' : `${country} conflict`);
         const severity = [1, 2, 3].includes(o.severity) ? o.severity : 1;
-        const type = String(o.type ?? 'other');
+        let type = String(o.type ?? 'other');
         const summary = String(o.summary ?? '');
         // Pin clear cases: US reactions in Florida/US cities and strikes on named Cuban ports.
         const fix = placementFix({ title: it.title, summary: `${it.summary ?? ''} ${summary}`.trim(), lat: o.lat, lon: o.lon, country, conflict, type });
         const lat = fix ? fix.lat : o.lat;
         const lon = fix ? fix.lon : o.lon;
         if (fix) country = fix.country;
+        // A reaction, statement or opinion about a strike is not a strike event. Keep it on the map
+        // as type "other" (the missile/"Strike news" symbol), so it never freezes a strike or alerts.
+        if (STRIKE_LIKE_TYPE.test(type) && (STRIKE_REACTION_TITLE.test(it.title) || !isStrikeReport({ title: it.title, summary, type, power }))) type = 'other';
         const payload = {
           title: it.title,
           summary,
@@ -184,6 +193,11 @@ async function news() {
     if (attempted.size || upgraded) await seenRef.set({ v: PROMPT_VERSION, ids: [...seen, ...done].slice(-2000), tries: next });
   }
   try {
+    await repairRecent();
+  } catch (e) {
+    console.error('repair failed:', e);
+  }
+  try {
     await updateStrikes(savedEvents);
   } catch (e) {
     console.error('strikes failed:', e);
@@ -197,11 +211,39 @@ async function news() {
 }
 
 /**
+ * One-time fix for recently saved events that older rules stored wrong: a reaction or opinion story
+ * saved as a strike, or a place pinned to a Cuban port because a country name matched a city name.
+ */
+const REPAIR_VERSION = 1;
+async function repairRecent() {
+  const ref = db.doc('meta/repair');
+  const cur = (await ref.get()).data();
+  if (Number(cur?.v ?? 0) >= REPAIR_VERSION) return;
+  const snap = await db.collection('events').where('ts', '>', Date.now() - 14 * 36e5).orderBy('ts', 'desc').limit(500).get();
+  const w = db.batch();
+  let fixed = 0;
+  for (const d of snap.docs) {
+    const e = { id: d.id, ...d.data() } as Ev;
+    const placed = refineEventPlacement(e);
+    const type = STRIKE_LIKE_TYPE.test(String(e.type ?? '')) && (STRIKE_REACTION_TITLE.test(e.title) || !isStrikeReport(placed)) ? 'other' : e.type;
+    if (placed === e && type === e.type) continue;
+    const { id: _id, ...data } = { ...placed, type };
+    w.set(d.ref, data);
+    fixed++;
+    console.log(`repaired: ${type} | ${placed.country} | ${e.title.slice(0, 110)}`);
+  }
+  if (fixed) await w.commit();
+  await ref.set({ v: REPAIR_VERSION, ts: Date.now(), fixed });
+  console.log(`repair: ${fixed} recent events fixed`);
+}
+
+/**
  * Keep saved strikes frozen until the expiry setting ends them (default 3 days). On the first run this
  * seeds the list from recent events; after that, copies of an active strike are ignored and only
  * genuinely new strikes are added. Changing the expiry setting in Settings updates existing strikes too.
  */
 const STRIKES_VERSION = 2;
+
 
 async function updateStrikes(fresh: Ev[]) {
   const ref = db.doc('strikes/latest');
